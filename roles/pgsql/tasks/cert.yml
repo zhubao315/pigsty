@@ -1,10 +1,13 @@
+---
 #--------------------------------------------------------------#
 # check pg private key existence               [pg_cert_private]
 #--------------------------------------------------------------#
 - name: create pg private key
   tags: pg_cert_private
-  become: no
-  delegate_to: localhost
+  become: false
+  connection: local
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
   block:
 
     # check pg sever private key on primary instance
@@ -31,8 +34,10 @@
 #--------------------------------------------------------------#
 - name: signing cert for postgres
   tags: pg_cert_issue
-  become: no
-  delegate_to: localhost
+  become: false
+  connection: local
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
   block:
 
     # generate csr for each member
@@ -44,7 +49,6 @@
         common_name: "{{ pg_cluster }}-{{ pg_seq }}"
         organization_name: pigsty
         organizational_unit_name: postgres
-        force: yes
         subject_alt_name:
           - "DNS:localhost"
           - "DNS:{{ pg_cluster }}"
@@ -57,10 +61,10 @@
       openssl_certificate:
         path: "files/pki/pgsql/{{ pg_cluster }}-{{ pg_seq }}.crt"
         csr_path: "files/pki/csr/{{ pg_cluster }}-{{ pg_seq }}.csr"
+        provider: ownca
         ownca_path: files/pki/ca/ca.crt
         ownca_privatekey_path: files/pki/ca/ca.key
-        provider: ownca
-        selfsigned_not_after: "+{{ cert_validity }}"
+        ownca_not_after: "+{{ cert_validity }}"
         mode: 0644
 
 
@@ -68,14 +72,11 @@
 # copy postgres key & certs                       [pg_cert_copy]
 #--------------------------------------------------------------#
 - name: copy pg server certificates
-  any_errors_fatal: true
   tags: pg_cert_copy
-  block:
-
-    - name: copy ca cert
-      copy: src="files/pki/ca/ca.crt" dest="/pg/cert/ca.crt" owner=postgres mode=0644
-    - name: copy pg server cert
-      copy: src="files/pki/pgsql/{{ pg_cluster }}-{{ pg_seq }}.crt" dest="/pg/cert/server.crt" owner=postgres group=postgres mode=0644
-    - name: copy pg server key
-      copy: src="files/pki/pgsql/{{ pg_cluster }}.key" dest="/pg/cert/server.key" owner=postgres group=postgres mode=0600
+  any_errors_fatal: true
+  copy: src={{ item.src }} dest={{ item.dest }} owner={{ item.owner }} group={{ item.group|default(item.owner) }} mode={{ item.mode }}
+  with_items:
+    - { src: "files/pki/ca/ca.crt"                               ,dest: "/pg/cert/ca.crt"     ,owner: "{{ pg_dbsu }}"                    ,mode: "0644" }
+    - { src: "files/pki/pgsql/{{ pg_cluster }}-{{ pg_seq }}.crt" ,dest: "/pg/cert/server.crt" ,owner: "{{ pg_dbsu }}", group: "postgres" ,mode: "0644" }
+    - { src: "files/pki/pgsql/{{ pg_cluster }}.key"              ,dest: "/pg/cert/server.key" ,owner: "{{ pg_dbsu }}", group: "postgres" ,mode: "0600" }
 ...

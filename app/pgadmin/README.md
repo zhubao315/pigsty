@@ -2,47 +2,85 @@
 
 PGADMIN4: https://www.pgadmin.org/
 
-pgAdmin is the most popular and feature rich Open Source administration and development platform for PostgreSQL, 
-the most advanced Open Source database in the world.
+Tutorial: https://pigsty.io/docs/app/pgadmin
+
+pgAdmin is the most popular and feature rich Open Source administration and development platform for PostgreSQL.
+
+--------
 
 ## TL;DR
 
-Check default username/password in [`.env`](.env)
+launch pgadmin4 with:
 
 ```bash
-PGADMIN_PORT=admin@pigsty.cc
-PGADMIN_USERNAME=admin@pigsty.cc
-PGADMIN_PASSWORD=pigsty
+cd ~/pigsty; ./app.yml -e app=pgadmin
 ```
 
-Then launch pgadmin4 with
-
-```bash
-cd ~/pigsty/app/pgadmin
-make up       # pull up pgadmin4 server
-make conf     # load pigsty server list into pgadmin
-```
-
-Visit [http://adm.pigsty](http://adm.pigsty) or http://10.10.10.10:8885 with:
-
-Public demo: http://adm.pigsty.cc
+Then visit [http://adm.pigsty](http://adm.pigsty) or http://10.10.10.10:8885 with:
 
 username: `admin@pigsty.cc` and password: `pigsty`
 
-## Makefile
+
+
+---------
+
+## Reload
+
+To reload server list, just re-generate `servers.json` file and restart pgadmin
 
 ```bash
-make up         # pull up pgadmin with docker compose
-make run        # launch pgadmin with docker
-make view       # print pgadmin access point
-make log        # tail -f pgadmin logs
-make info       # introspect pgadmin with jq
-make stop       # stop pgadmin container
-make clean      # remove pgadmin container
-make conf       # provision pgadmin with pigsty pg servers list 
-make dump       # dump servers.json from pgadmin container
-make pull       # pull latest pgadmin image
-make rmi        # remove pgadmin image
-make save       # save pgadmin image to /tmp/pgadmin.tgz
-make load       # load pgadmin image from /tmp
+./infra.yml -t env_pgadmin                                # regenerate pgadmin server list
+./app.yml -e app=pgadmin -t app_launch -e app_args=reload # reload pgadmin server list
+```
+
+> PgAdmin launch is slow, may take 30+ seconds to start, please reload after server started. 
+
+
+
+--------
+
+## Configure
+
+If you want to change configuration, you can edit [`~/pigsty/app/pgadmin/.env`](.env)
+
+```bash
+PGADMIN_DEFAULT_EMAIL=admin@pigsty.cc
+PGADMIN_DEFAULT_PASSWORD=pigsty           # IMPORTANT!!! CHANGE PASSWORD
+PGADMIN_LISTEN_ADDRESS=0.0.0.0
+PGADMIN_PORT=8885
+PGADMIN_SERVER_JSON_FILE=/pgadmin4/servers.json
+PGPASS_FILE=/pgadmin4/pgpass
+PGADMIN_REPLACE_SERVERS_ON_STARTUP=true
+```
+
+Or configure them in the `pigsty.yml` config file
+
+```yaml
+
+all:
+  children:
+    pgadmin:
+      hosts: { 10.10.10.10: {} }
+      vars:
+        app: pgadmin
+        apps:
+          pgadmin:
+            conf:
+              PGADMIN_DEFAULT_EMAIL: admin@pigsty.cc   # CHANGE USERNAME
+              PGADMIN_DEFAULT_PASSWORD: pigsty         # CHANGE PASSWORD (IMPORTANT!)
+              PGADMIN_PORT: 8885
+
+  vars:
+    infra_portal:
+      pgadmin:
+        domain: adm.pigsty                             # CHANGE DOMAIN
+        endpoint: "10.10.10.10:8885"                   # CHANGE ENDPOINT
+        certbot: adm.pigsty                            # if using real domain & https
+```
+
+Then run `app.yml` and `infra.yml` playbook to take effect:
+
+```bash
+./app.yml             # install pgadmin according to the config
+./infra.yml -t nginx  # re-configure nginx to proxy pgadmin server
 ```

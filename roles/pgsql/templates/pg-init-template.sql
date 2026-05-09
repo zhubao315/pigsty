@@ -5,14 +5,14 @@
 -- Host      :   {{ pg_instance }} @ {{ inventory_hostname }}:{{ pg_port }}
 -- Path      :   /pg/tmp/pg-init-template.sql
 -- Note      :   ANSIBLE MANAGED, DO NOT CHANGE!
--- Author    :   Ruohang Feng (rh@vonng.com)
--- License   :   AGPLv3
+-- License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+-- Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 ----------------------------------------------------------------------
 
 --==================================================================--
 --                           Executions                             --
 --==================================================================--
--- psql template1 -AXtwqf /pg/tmp/pg-init-template.sql
+-- {{ pg_bin_dir}}/psql template1 -AXtwqf /pg/tmp/pg-init-template.sql
 -- this sql scripts is responsible for post-init procedure
 -- it will
 --    * create system users such as replicator, monitor user, admin user
@@ -40,8 +40,16 @@ ALTER DEFAULT PRIVILEGES FOR ROLE "dbrole_admin" {{ priv }};
 --==================================================================--
 --                              Schemas                             --
 --==================================================================--
-{% for schema_name in pg_default_schemas %}
-CREATE SCHEMA IF NOT EXISTS "{{ schema_name }}";
+{% for schema in pg_default_schemas %}
+{% if schema is string %}
+CREATE SCHEMA IF NOT EXISTS "{{ schema }}";
+{% elif schema is mapping and 'name' in schema %}
+{% if schema.state is defined and schema.state == 'absent' %}
+DROP SCHEMA IF EXISTS "{{ schema.name }}" CASCADE;
+{% else %}
+CREATE SCHEMA IF NOT EXISTS "{{ schema.name }}"{% if 'owner' in schema and schema.owner is not none and schema.owner != '' %} AUTHORIZATION "{{ schema.owner }}"{% endif %};
+{% endif %}
+{% endif %}
 {% endfor %}
 
 -- revoke public creation
@@ -51,7 +59,15 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 --                             Extensions                           --
 --==================================================================--
 {% for extension in pg_default_extensions %}
-CREATE EXTENSION IF NOT EXISTS "{{ extension.name }}"{% if 'schema' in extension %} WITH SCHEMA "{{ extension.schema }}"{% endif %};
+{% if extension is string %}
+CREATE EXTENSION IF NOT EXISTS "{{ extension }}" CASCADE;
+{% elif extension is mapping and 'name' in extension %}
+{% if extension.state is defined and extension.state == 'absent' %}
+DROP EXTENSION IF EXISTS "{{ extension.name }}" CASCADE;
+{% else %}
+CREATE EXTENSION IF NOT EXISTS "{{ extension.name }}"{% if 'schema' in extension %} WITH SCHEMA "{{ extension.schema }}"{% endif %}{% if 'version' in extension %} VERSION '{{ extension.version }}'{% endif %} CASCADE;
+{% endif %}
+{% endif %}
 {% endfor %}
 
 -- always enable file_fdw and default server fs
@@ -112,9 +128,10 @@ REVOKE INSERT,UPDATE,DELETE ON TABLE monitor.heartbeat FROM dbrole_readwrite;
 GRANT SELECT,INSERT,UPDATE,DELETE ON TABLE monitor.heartbeat TO pg_monitor;
 
 -- function to generate & return generated heartbeat record
-CREATE OR REPLACE FUNCTION monitor.upsert_heartbeat() RETURNS monitor.heartbeat AS
-$$ INSERT INTO monitor.heartbeat(id, ts, lsn, txid) VALUES (coalesce(current_setting('cluster_name', true), 'unknown'), now(), pg_current_wal_lsn() - '0/0'::PG_LSN, pg_current_xact_id()::text::BIGINT)
-   ON CONFLICT(id) DO UPDATE SET ts=EXCLUDED.ts, lsn=EXCLUDED.lsn, txid=EXCLUDED.txid RETURNING *;
+CREATE OR REPLACE FUNCTION monitor.upsert_heartbeat()
+RETURNS monitor.heartbeat SET search_path = '' AS $$
+    INSERT INTO monitor.heartbeat(id, ts, lsn, txid) VALUES (coalesce(current_setting('cluster_name', true), 'unknown'), now(), pg_current_wal_lsn() - '0/0'::PG_LSN, pg_current_xact_id()::text::BIGINT)
+    ON CONFLICT(id) DO UPDATE SET ts=EXCLUDED.ts, lsn=EXCLUDED.lsn, txid=EXCLUDED.txid RETURNING *;
 $$ LANGUAGE SQL VOLATILE;
 COMMENT ON FUNCTION monitor.upsert_heartbeat() IS 'upsert a heartbeat record';
 
@@ -123,17 +140,26 @@ REVOKE ALL ON FUNCTION monitor.upsert_heartbeat() FROM dbrole_readonly;
 REVOKE ALL ON FUNCTION monitor.upsert_heartbeat() FROM dbrole_offline;
 GRANT EXECUTE ON FUNCTION monitor.upsert_heartbeat() TO pg_monitor;
 
-CREATE OR REPLACE FUNCTION monitor.beating() RETURNS
-    TABLE (cls TEXT, ts TIMESTAMPTZ, lsn PG_LSN, lsn_int BIGINT, txid BIGINT, status TEXT)
-AS
-$$ SELECT id AS cls, ts , '0/0'::PG_LSN + lsn AS lsn, lsn AS lsn_int, txid, CASE WHEN pg_is_in_recovery() THEN 'recovery' ELSE 'leading' END AS status FROM
-    (SELECT (CASE WHEN pg_is_in_recovery() THEN (SELECT h FROM monitor.heartbeat h) ELSE monitor.upsert_heartbeat() END).*) d;
+-- function to be used by monitor tools
+CREATE OR REPLACE FUNCTION monitor.beating() RETURNS TABLE (cls TEXT, ts TIMESTAMPTZ, lsn PG_LSN, lsn_int BIGINT, txid BIGINT, status TEXT) SET search_path = '' AS $$ SELECT id AS cls, ts , '0/0'::PG_LSN + lsn AS lsn, lsn AS lsn_int, txid, CASE WHEN pg_is_in_recovery() THEN 'recovery' ELSE 'leading' END AS status FROM
+(SELECT (CASE WHEN pg_is_in_recovery() THEN (SELECT h FROM monitor.heartbeat h) ELSE monitor.upsert_heartbeat() END).*) d;
 $$ LANGUAGE SQL VOLATILE;
 COMMENT ON FUNCTION monitor.beating() IS 'refresh heartbeat on leader and return status';
+
 REVOKE ALL ON FUNCTION monitor.beating() FROM PUBLIC;
 REVOKE ALL ON FUNCTION monitor.beating() FROM dbrole_readonly;
 REVOKE ALL ON FUNCTION monitor.beating() FROM dbrole_offline;
 GRANT EXECUTE ON FUNCTION monitor.beating() TO pg_monitor;
+
+-- function to return explain plan of given query
+CREATE OR REPLACE FUNCTION monitor.explain(query TEXT) RETURNS JSON
+SET search_path = '' AS $$
+DECLARE result JSON;
+BEGIN
+    EXECUTE format('EXPLAIN (ANALYZE, COSTS, VERBOSE, BUFFERS, FORMAT JSON) %s', query) INTO result;
+    RETURN result;
+END; $$ LANGUAGE plpgsql;
+COMMENT ON FUNCTION monitor.explain(TEXT) IS 'return verbose explain json plan for given query text';
 
 
 --==================================================================--
@@ -143,93 +169,94 @@ GRANT EXECUTE ON FUNCTION monitor.beating() TO pg_monitor;
 ----------------------------------------------------------------------
 -- Table bloat estimate : monitor.pg_table_bloat
 ----------------------------------------------------------------------
+DROP FUNCTION IF EXISTS monitor.pg_table_bloat() CASCADE;
+DROP FUNCTION IF EXISTS monitor.pg_index_bloat() CASCADE;
 DROP VIEW IF EXISTS monitor.pg_table_bloat CASCADE;
-CREATE OR REPLACE VIEW monitor.pg_table_bloat AS
-SELECT CURRENT_CATALOG AS datname, nspname, relname , tblid , bs * tblpages AS size,
-       CASE WHEN tblpages - est_tblpages_ff > 0 THEN (tblpages - est_tblpages_ff)/tblpages::FLOAT ELSE 0 END AS ratio
-FROM (
-         SELECT ceil( reltuples / ( (bs-page_hdr)*fillfactor/(tpl_size*100) ) ) + ceil( toasttuples / 4 ) AS est_tblpages_ff,
-                tblpages, fillfactor, bs, tblid, nspname, relname, is_na
-         FROM (
-                  SELECT
-                      ( 4 + tpl_hdr_size + tpl_data_size + (2 * ma)
-                          - CASE WHEN tpl_hdr_size % ma = 0 THEN ma ELSE tpl_hdr_size % ma END
-                          - CASE WHEN ceil(tpl_data_size)::INT % ma = 0 THEN ma ELSE ceil(tpl_data_size)::INT % ma END
-                          ) AS tpl_size, (heappages + toastpages) AS tblpages, heappages,
-                      toastpages, reltuples, toasttuples, bs, page_hdr, tblid, nspname, relname, fillfactor, is_na
-                  FROM (
-                           SELECT
-                               tbl.oid AS tblid, ns.nspname , tbl.relname, tbl.reltuples,
-                               tbl.relpages AS heappages, coalesce(toast.relpages, 0) AS toastpages,
-                               coalesce(toast.reltuples, 0) AS toasttuples,
-                               coalesce(substring(array_to_string(tbl.reloptions, ' ') FROM 'fillfactor=([0-9]+)')::smallint, 100) AS fillfactor,
-                               current_setting('block_size')::numeric AS bs,
-                               CASE WHEN version()~'mingw32' OR version()~'64-bit|x86_64|ppc64|ia64|amd64' THEN 8 ELSE 4 END AS ma,
-                               24 AS page_hdr,
-                               23 + CASE WHEN MAX(coalesce(s.null_frac,0)) > 0 THEN ( 7 + count(s.attname) ) / 8 ELSE 0::int END
-                                   + CASE WHEN bool_or(att.attname = 'oid' and att.attnum < 0) THEN 4 ELSE 0 END AS tpl_hdr_size,
-                               sum( (1-coalesce(s.null_frac, 0)) * coalesce(s.avg_width, 0) ) AS tpl_data_size,
-                               bool_or(att.atttypid = 'pg_catalog.name'::regtype)
-                                   OR sum(CASE WHEN att.attnum > 0 THEN 1 ELSE 0 END) <> count(s.attname) AS is_na
-                           FROM pg_attribute AS att
-                                    JOIN pg_class AS tbl ON att.attrelid = tbl.oid
-                                    JOIN pg_namespace AS ns ON ns.oid = tbl.relnamespace
-                                    LEFT JOIN pg_stats AS s ON s.schemaname=ns.nspname AND s.tablename = tbl.relname AND s.inherited=false AND s.attname=att.attname
-                                    LEFT JOIN pg_class AS toast ON tbl.reltoastrelid = toast.oid
-                           WHERE NOT att.attisdropped AND tbl.relkind = 'r' AND nspname NOT IN ('pg_catalog','information_schema')
-                           GROUP BY 1,2,3,4,5,6,7,8,9,10
-                       ) AS s
-              ) AS s2
-     ) AS s3
-WHERE NOT is_na;
+DROP VIEW IF EXISTS monitor.pg_index_bloat CASCADE;
+
+-- table bloat func
+CREATE OR REPLACE FUNCTION monitor.pg_table_bloat()
+RETURNS TABLE(datname TEXT, nspname TEXT, relname TEXT, tblid OID, size BIGINT, ratio FLOAT)
+SET search_path = '' AS $$
+WITH const AS (SELECT current_setting('block_size')::NUMERIC AS bs, 8::NUMERIC AS ma, 24::NUMERIC AS page_hdr),
+rel_stat AS (
+    SELECT tbl.oid AS tblid, ns.nspname, tbl.relname, tbl.reltuples, tbl.relpages AS heappages,
+           COALESCE(toast.relpages, 0) AS toastpages, COALESCE(toast.reltuples, 0) AS toasttuples,
+           COALESCE(substring(array_to_string(tbl.reloptions, ' ') FROM 'fillfactor=([0-9]+)')::SMALLINT, 100) AS fillfactor,
+           23 + CASE WHEN MAX(COALESCE(st.stanullfrac, 0)) > 0 THEN (7 + count(st.staattnum)) / 8 ELSE 0::INT END
+              + CASE WHEN bool_or(att.attname = 'oid' AND att.attnum < 0) THEN 4 ELSE 0 END AS tpl_hdr_size,
+           sum((1 - COALESCE(st.stanullfrac, 0)) * COALESCE(st.stawidth, 0)) AS tpl_data_size,
+           bool_or(att.atttypid = 'pg_catalog.name'::regtype)
+             OR sum(CASE WHEN att.attnum > 0 THEN 1 ELSE 0 END) <> count(st.staattnum) AS is_na
+    FROM pg_class AS tbl
+    JOIN pg_namespace AS ns ON ns.oid = tbl.relnamespace
+    JOIN pg_attribute AS att ON att.attrelid = tbl.oid AND NOT att.attisdropped
+    LEFT JOIN pg_class AS toast ON toast.oid = tbl.reltoastrelid
+    LEFT JOIN pg_statistic AS st ON st.starelid = tbl.oid AND st.staattnum = att.attnum AND NOT st.stainherit
+    WHERE tbl.relkind = 'r' AND ns.nspname !~ '^pg_' AND ns.nspname !~ '^_' AND ns.nspname !~ '^timescaledb' AND ns.nspname !~ '^citus' AND ns.nspname !~ '^columnar' AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'repack', 'monitor')
+    GROUP BY tbl.oid, ns.nspname, tbl.relname, tbl.reltuples, tbl.relpages, toast.relpages, toast.reltuples, tbl.reloptions
+),
+rel_calc AS (
+    SELECT r.tblid, r.nspname, r.relname, r.reltuples, r.toasttuples, r.fillfactor, r.is_na, c.bs, c.ma, c.page_hdr,
+           (r.heappages + r.toastpages) AS tblpages,
+           (4 + r.tpl_hdr_size + r.tpl_data_size + (2 * c.ma)
+              - CASE WHEN r.tpl_hdr_size % c.ma = 0 THEN c.ma ELSE r.tpl_hdr_size % c.ma END
+              - CASE WHEN ceil(r.tpl_data_size)::INT % c.ma = 0 THEN c.ma ELSE ceil(r.tpl_data_size)::INT % c.ma END) AS tpl_size
+    FROM rel_stat r CROSS JOIN const c
+)
+SELECT CURRENT_CATALOG AS datname, nspname, relname, tblid, (bs * tblpages)::BIGINT AS size,
+       CASE WHEN tblpages - (ceil(reltuples / ((bs - page_hdr) * fillfactor / (tpl_size * 100))) + ceil(toasttuples / 4.0)) > 0
+            THEN (tblpages - (ceil(reltuples / ((bs - page_hdr) * fillfactor / (tpl_size * 100))) + ceil(toasttuples / 4.0))) / tblpages::FLOAT
+            ELSE 0 END AS ratio
+FROM rel_calc WHERE NOT is_na;
+$$ LANGUAGE SQL SECURITY DEFINER;
+
+-- index bloat func
+CREATE OR REPLACE FUNCTION monitor.pg_index_bloat()
+RETURNS TABLE(datname TEXT, nspname TEXT, relname TEXT, tblid OID, idxid OID, size BIGINT, ratio FLOAT)
+SET search_path = '' AS $$
+WITH const AS (SELECT current_setting('block_size')::INTEGER AS bs, 8::INTEGER AS ma, 24::INTEGER AS pagehdr),
+idx_base AS (
+    SELECT ns.nspname, ic.relname AS idxname, i.indrelid AS tblid, i.indexrelid AS idxid, ic.reltuples, ic.relpages, k.key_attnum, k.key_pos
+    FROM pg_index i
+    JOIN pg_class ic ON ic.oid = i.indexrelid
+    JOIN pg_namespace ns ON ns.oid = ic.relnamespace
+    JOIN pg_am am ON am.oid = ic.relam
+    JOIN LATERAL unnest(string_to_array(i.indkey::TEXT, ' ')::SMALLINT[]) WITH ORDINALITY AS k(key_attnum, key_pos) ON true
+    WHERE am.amname = 'btree' AND ic.relpages > 0 AND ns.nspname !~ '^pg_' AND ns.nspname !~ '^_' AND ns.nspname !~ '^timescaledb' AND ns.nspname !~ '^citus' AND ns.nspname !~ '^columnar' AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'repack', 'monitor')
+),
+idx_stats AS (
+    SELECT b.nspname, b.idxname, b.tblid, b.idxid, b.reltuples, b.relpages, st.stanullfrac AS null_frac, st.stawidth AS avg_width
+    FROM idx_base b JOIN pg_statistic st ON st.starelid = b.tblid AND st.staattnum = b.key_attnum
+    WHERE b.key_attnum > 0
+    UNION ALL
+    SELECT b.nspname, b.idxname, b.tblid, b.idxid, b.reltuples, b.relpages, st.stanullfrac AS null_frac, st.stawidth AS avg_width
+    FROM idx_base b JOIN pg_statistic st ON st.starelid = b.idxid AND st.staattnum = b.key_pos::SMALLINT
+    WHERE b.key_attnum = 0
+),
+est AS (
+    SELECT nspname, idxname, tblid, idxid, reltuples, relpages,
+           CASE WHEN max(COALESCE(null_frac, 0)) = 0 THEN 2 ELSE 6 END AS index_tuple_hdr,
+           sum((1.0 - COALESCE(null_frac, 0.0)) * COALESCE(avg_width, 1024))::INTEGER AS nulldatawidth
+    FROM idx_stats
+    GROUP BY nspname, idxname, tblid, idxid, reltuples, relpages
+)
+SELECT CURRENT_CATALOG AS datname, e.nspname, e.idxname AS relname, e.tblid, e.idxid, e.relpages::BIGINT * c.bs AS size,
+       COALESCE((e.relpages - (e.reltuples * (6 + c.ma - (CASE WHEN e.index_tuple_hdr % c.ma = 0 THEN c.ma ELSE e.index_tuple_hdr % c.ma END)
+         + e.nulldatawidth + c.ma - (CASE WHEN e.nulldatawidth % c.ma = 0 THEN c.ma ELSE e.nulldatawidth % c.ma END))
+         / (c.bs - c.pagehdr)::FLOAT + 1)), 0) / e.relpages::FLOAT AS ratio
+FROM est e CROSS JOIN const c;
+$$ LANGUAGE SQL SECURITY DEFINER;
+
+CREATE OR REPLACE VIEW monitor.pg_table_bloat AS SELECT * FROM monitor.pg_table_bloat();
 COMMENT ON VIEW monitor.pg_table_bloat IS 'postgres table bloat estimate';
 
+CREATE OR REPLACE VIEW monitor.pg_index_bloat AS SELECT * FROM monitor.pg_index_bloat();
+COMMENT ON VIEW monitor.pg_index_bloat IS 'postgres index bloat estimate (btree)';
+
+GRANT EXECUTE ON FUNCTION monitor.pg_table_bloat() TO pg_monitor;
+GRANT EXECUTE ON FUNCTION monitor.pg_index_bloat() TO pg_monitor;
 GRANT SELECT ON monitor.pg_table_bloat TO pg_monitor;
-
-----------------------------------------------------------------------
--- Index bloat estimate : monitor.pg_index_bloat
-----------------------------------------------------------------------
-DROP VIEW IF EXISTS monitor.pg_index_bloat CASCADE;
-CREATE OR REPLACE VIEW monitor.pg_index_bloat AS
-SELECT CURRENT_CATALOG AS datname, nspname, idxname AS relname, tblid, idxid, relpages::BIGINT * bs AS size,
-       COALESCE((relpages - ( reltuples * (6 + ma - (CASE WHEN index_tuple_hdr % ma = 0 THEN ma ELSE index_tuple_hdr % ma END)
-                                               + nulldatawidth + ma - (CASE WHEN nulldatawidth % ma = 0 THEN ma ELSE nulldatawidth % ma END))
-                                  / (bs - pagehdr)::FLOAT  + 1 )), 0) / relpages::FLOAT AS ratio
-FROM (
-         SELECT nspname,idxname,indrelid AS tblid,indexrelid AS idxid,
-                reltuples,relpages,
-                current_setting('block_size')::INTEGER                                                               AS bs,
-                (CASE WHEN version() ~ 'mingw32' OR version() ~ '64-bit|x86_64|ppc64|ia64|amd64' THEN 8 ELSE 4 END)  AS ma,
-                24                                                                                                   AS pagehdr,
-                (CASE WHEN max(COALESCE(pg_stats.null_frac, 0)) = 0 THEN 2 ELSE 6 END)                               AS index_tuple_hdr,
-                sum((1.0 - COALESCE(pg_stats.null_frac, 0.0)) *
-                    COALESCE(pg_stats.avg_width, 1024))::INTEGER                                                     AS nulldatawidth
-         FROM pg_attribute
-                  JOIN (
-             SELECT pg_namespace.nspname,
-                    ic.relname                                                   AS idxname,
-                    ic.reltuples,
-                    ic.relpages,
-                    pg_index.indrelid,
-                    pg_index.indexrelid,
-                    tc.relname                                                   AS tablename,
-                    regexp_split_to_table(pg_index.indkey::TEXT, ' ') :: INTEGER AS attnum,
-                    pg_index.indexrelid                                          AS index_oid
-             FROM pg_index
-                      JOIN pg_class ic ON pg_index.indexrelid = ic.oid
-                      JOIN pg_class tc ON pg_index.indrelid = tc.oid
-                      JOIN pg_namespace ON pg_namespace.oid = ic.relnamespace
-                      JOIN pg_am ON ic.relam = pg_am.oid
-             WHERE pg_am.amname = 'btree' AND ic.relpages > 0 AND nspname NOT IN ('pg_catalog', 'information_schema')
-         ) ind_atts ON pg_attribute.attrelid = ind_atts.indexrelid AND pg_attribute.attnum = ind_atts.attnum
-                  JOIN pg_stats ON pg_stats.schemaname = ind_atts.nspname
-             AND ((pg_stats.tablename = ind_atts.tablename AND pg_stats.attname = pg_get_indexdef(pg_attribute.attrelid, pg_attribute.attnum, TRUE))
-                 OR (pg_stats.tablename = ind_atts.idxname AND pg_stats.attname = pg_attribute.attname))
-         WHERE pg_attribute.attnum > 0
-         GROUP BY 1, 2, 3, 4, 5, 6
-     ) est;
-COMMENT ON VIEW monitor.pg_index_bloat IS 'postgres index bloat estimate (btree-only)';
-
 GRANT SELECT ON monitor.pg_index_bloat TO pg_monitor;
 
 ----------------------------------------------------------------------
@@ -299,7 +326,7 @@ FROM (SELECT datname,
              coalesce(sum(idx_size), 1)                           AS idx_size
       FROM monitor.pg_bloat
       WHERE tblname IS NOT NULL
-      GROUP BY 1, 2, 3
+      GROUP BY datname,nspname,tblname
      ) d;
 COMMENT ON VIEW monitor.pg_table_bloat_human IS 'postgres table bloat info in human-readable format';
 GRANT SELECT ON monitor.pg_table_bloat_human TO pg_monitor;
@@ -325,7 +352,7 @@ FROM (
          FROM pg_stat_activity
          WHERE backend_type = 'client backend'
            AND pid <> pg_backend_pid()
-         GROUP BY ROLLUP (1)
+         GROUP BY ROLLUP (datname)
          ORDER BY 1 NULLS FIRST
      ) t;
 COMMENT ON VIEW monitor.pg_session IS 'postgres activity group by session';
@@ -362,7 +389,6 @@ CREATE VIEW monitor.pg_lock_waiting AS
     activity as (select pg_blocking_pids(pid) blocked_by, *,
                         extract(seconds FROM age(clock_timestamp(), xact_start)) as xact_wait,
                         extract(seconds FROM age(clock_timestamp(),
-
 {% if pg_version|int >= 14 %}
                         (select max(l.waitstart) from pg_locks l where a.pid = l.pid)    -- PG 14 and newer
 {% else %}
@@ -424,8 +450,8 @@ GRANT SELECT ON monitor.pg_lock_waiting TO pg_monitor;
 -- pg_shmem auxiliary function (PG13+ only)
 ----------------------------------------------------------------------
 DROP FUNCTION IF EXISTS monitor.pg_shmem() CASCADE;
-CREATE OR REPLACE FUNCTION monitor.pg_shmem() RETURNS SETOF
-    pg_shmem_allocations AS $$ SELECT * FROM pg_shmem_allocations;$$ LANGUAGE SQL SECURITY DEFINER;
+CREATE OR REPLACE FUNCTION monitor.pg_shmem() RETURNS SETOF pg_shmem_allocations SET search_path = '' AS
+$$SELECT * FROM pg_shmem_allocations;$$ LANGUAGE SQL SECURITY DEFINER;
 COMMENT ON FUNCTION monitor.pg_shmem() IS 'security wrapper for system view pg_shmem';
 REVOKE ALL ON FUNCTION monitor.pg_shmem() FROM PUBLIC;
 REVOKE ALL ON FUNCTION monitor.pg_shmem() FROM dbrole_readonly;
@@ -438,8 +464,8 @@ GRANT EXECUTE ON FUNCTION monitor.pg_shmem() TO pg_monitor;
 -- monitor.pgbouncer_auth for pgbouncer_auth_query
 ----------------------------------------------------------------------
 {% if pgbouncer_enabled|bool %}
-CREATE OR REPLACE FUNCTION monitor.pgbouncer_auth(p_username TEXT) RETURNS TABLE(username TEXT, password TEXT) AS
-$$ BEGIN
+CREATE OR REPLACE FUNCTION monitor.pgbouncer_auth(p_username TEXT) RETURNS TABLE(username TEXT, password TEXT) SET search_path = '' AS
+$$BEGIN
     RAISE WARNING 'PgBouncer auth request: %', p_username;
     RETURN QUERY SELECT rolname::TEXT, rolpassword::TEXT FROM pg_authid WHERE NOT rolsuper AND rolname = p_username;
 END;
@@ -658,7 +684,6 @@ GRANT SELECT ON monitor.disk_free TO pg_monitor;
 --==================================================================--
 --                          Customize Logic                         --
 --==================================================================--
--- This script will be execute on primary instance among a newly created
+-- This script will be executed on primary instance among a newly created
 -- postgres cluster. it will be executed as dbsu on template1 database
--- put your own customize logic here
--- make sure they are idempotent
+-- add your customization logic here (make sure they are idempotent)

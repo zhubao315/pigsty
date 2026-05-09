@@ -8,6 +8,9 @@
     - name: config /etc/default/redis_exporter
       copy:
         dest: /etc/default/redis_exporter
+        owner: root
+        group: root
+        mode: '0600'
         content: |
           REDIS_EXPORTER_OPTS={{ redis_exporter_options }}
           REDIS_EXPORTER_CONNECTION_TIMEOUT=10s
@@ -21,6 +24,9 @@
     - name: config redis_exporter systemd service
       copy:
         dest: "{{ systemd_dir }}/redis_exporter.service"
+        owner: root
+        group: root
+        mode: '0644'
         content: |
           [Unit]
           Description=Prometheus exporter for Redis server metrics.
@@ -32,12 +38,11 @@
           ExecStart=/bin/redis_exporter $REDIS_EXPORTER_OPTS
           ExecReload=/bin/kill -HUP $MAINPID
           Restart=on-failure
-          RestartSec=5s
+          RestartSec=5
           CPUQuota=10%
-          MemoryLimit=200M          
+          #MemoryMax=200M          
           [Install]
           WantedBy=multi-user.target
-      vars: { systemd_dir: "{% if os_package is defined and os_package == 'deb' %}/lib/systemd/system/{% else %}/usr/lib/systemd/system{% endif %}" }
 
 #--------------------------------------------------------------#
 # Launch Redis Exporter                  [redis_exporter_launch]

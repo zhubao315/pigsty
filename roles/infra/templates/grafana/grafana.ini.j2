@@ -1,5 +1,5 @@
 ##################### Grafana Configuration Example #####################
-#
+# https://github.com/grafana/grafana/blob/main/conf/sample.ini
 # Everything has defaults so you only need to uncomment things you want to
 # change
 
@@ -8,10 +8,6 @@
 
 # instance name, defaults to HOSTNAME environment variable value or hostname if HOSTNAME var is empty
 ;instance_name = ${HOSTNAME}
-
-# force migration will run migrations that might cause dataloss
-# Deprecated, use clean_upgrade option in [unified_alerting.upgrade] instead.
-;force_migration = false
 
 #################################### Paths ####################################
 [paths]
@@ -30,19 +26,26 @@
 # folder that contains provisioning config files that grafana will apply on startup and while running.
 provisioning = /etc/grafana/provisioning
 
+# Directories that are permitted to contain local repositories.
+# This is a list. Each entry is delimited by a pipe (|). No leading or trailing spaces are supported.
+# These do not need to be absolute paths, in which case they'll be relative to the path where you are running Grafana.
+# Empty entries will return an error, unless the string is just a single pipe.
+# Example: permitted_provisioning_paths = /tmp|/etc/grafana/repositories|conf/provisioning
+;permitted_provisioning_paths = devenv/dev-dashboards|conf/provisioning
+
 #################################### Server ####################################
 [server]
-# Protocol (http, https, h2, socket)
+# Protocol (http, https, h2, socket, socket_h2)
 ;protocol = http
 
-# This is the minimum TLS version allowed. By default, this value is empty. Accepted values are: TLS1.2, TLS1.3. If nothing is set TLS1.2 would be taken
+# Minimum TLS version allowed. By default, this value is empty. Accepted values are: TLS1.2, TLS1.3. If nothing is set TLS1.2 would be taken
 ;min_tls_version = ""
 
 # The ip address to bind to, empty will bind to all interfaces
 ;http_addr =
 
-# The http port  to use
-;http_port = 3000
+# The http port to use
+http_port = {{ grafana_port|default(3000) }}
 
 # The public facing domain name used to access grafana from a browser
 ;domain = localhost
@@ -53,10 +56,10 @@ provisioning = /etc/grafana/provisioning
 
 # The full public facing url you use in browser, used for redirects and emails
 # If you use reverse proxy and sub path specify full url (with sub path)
-;root_url = %(protocol)s://%(domain)s:%(http_port)s/
+root_url = /ui/
 
 # Serve Grafana from subpath specified in `root_url` setting. By default it is set to `false` for compatibility reasons.
-;serve_from_sub_path = false
+serve_from_sub_path = true
 
 # Log web requests
 ;router_logging = false
@@ -71,6 +74,12 @@ provisioning = /etc/grafana/provisioning
 ;cert_file =
 ;cert_key =
 
+# optional password to be used to decrypt key file
+;cert_pass =
+
+# Certificates file watch interval
+;certs_watch_interval =
+
 # Unix socket gid
 # Changing the gid of a file without privileges requires that the target group is in the group of the process and that the process is the file owner
 # It is recommended to set the gid as http server user gid
@@ -82,6 +91,9 @@ provisioning = /etc/grafana/provisioning
 
 # Unix socket path
 ;socket =
+
+# If set to `true` and the primary `protocol` is `http`, `https`, or `h2`, Grafana will additionally serve on the Unix domain socket configured via `socket`. Defaults to `false`.
+;serve_on_socket = false
 
 # CDN Url
 ;cdn_url =
@@ -95,18 +107,37 @@ provisioning = /etc/grafana/provisioning
 #exampleHeader1 = exampleValue1
 #exampleHeader2 = exampleValue2
 
+[environment]
+# Sets whether the local file system is available for Grafana to use. Default is true for backward compatibility.
+;local_file_system_available = true
+
 #################################### GRPC Server #########################
 ;[grpc_server]
 ;network = "tcp"
 ;address = "127.0.0.1:10000"
 ;use_tls = false
 ;cert_file =
-;key_file =
+;cert_key =
+;max_recv_msg_size =
+;max_send_msg_size =
+# this will log the request and response for each unary gRPC call
+;enable_logging = false
+;max_connection_age =
+;max_connection_age_grace =
+;max_connection_idle =
+;keepalive_time =
+;keepalive_timeout =
+;keepalive_min_time =
 
 #################################### Database ####################################
 [database]
 # You can configure the database connection by specifying type, host, name, user and password
 # as separate properties or as on string using the url properties.
+
+{% if grafana_pgurl is defined and grafana_pgurl != '' %}
+type = postgres
+url = '{{ grafana_pgurl }}'
+{% endif %}
 
 # Either "mysql", "postgres" or "sqlite3", it's your choice
 ;type = sqlite3
@@ -115,16 +146,34 @@ provisioning = /etc/grafana/provisioning
 ;user = root
 # If the password contains # or ; you have to wrap it with triple quotes. Ex """#password;"""
 ;password =
-
 # Use either URL or the previous fields to configure the database
 # Example: mysql://user:secret@host:port/database
 ;url =
+
+# Set to true or false to enable or disable high availability mode.
+# When it's set to false some functions will be simplified and only run in-process
+# instead of relying on the database.
+#
+# Only set it to false if you run only a single instance of Grafana.
+;high_availability = true
+
+# Max idle conn setting default is 2
+;max_idle_conn = 2
+
+# Max conn setting default is 0 (mean not set)
+;max_open_conn =
+
+# Connection Max Lifetime default is 14400 (means 14400 seconds or 4 hours)
+;conn_max_lifetime = 14400
+
+# Set to true to log the sql calls and execution times.
+;log_queries =
 
 # For "postgres", use either "disable", "require" or "verify-full"
 # For "mysql", use either "true", "false", or "skip-verify".
 ;ssl_mode = disable
 
-# For "postregs", use either "1" to enable or "0" to disable SNI
+# For "postgres", use either "1" to enable or "0" to disable SNI
 ;ssl_sni =
 
 # Database drivers may support different transaction isolation levels.
@@ -141,25 +190,16 @@ provisioning = /etc/grafana/provisioning
 # For "sqlite3" only, path relative to data_path setting
 ;path = grafana.db
 
-# Max idle conn setting default is 2
-;max_idle_conn = 2
-
-# Max conn setting default is 0 (mean not set)
-;max_open_conn =
-
-# Connection Max Lifetime default is 14400 (means 14400 seconds or 4 hours)
-;conn_max_lifetime = 14400
-
-# Set to true to log the sql calls and execution times.
-;log_queries =
-
 # For "sqlite3" only. cache mode setting used for connecting to the database. (private, shared)
 ;cache_mode = private
 
 # For "sqlite3" only. Enable/disable Write-Ahead Logging, https://sqlite.org/wal.html. Default is false.
 wal = true
 
-# For "mysql" only if migrationLocking feature toggle is set. How many seconds to wait before failing to lock the database for the migrations, default is 0.
+# For "mysql" and "postgres" only. Lock the database for the migrations, default is true.
+;migration_locking = true
+
+# For "mysql" and "postgres" only. How many seconds to wait before failing to lock the database for the migrations, default is 0.
 ;locking_attempt_timeout_sec = 0
 
 # For "sqlite" only. How many times to retry query in case of database is locked failures. Default is 0 (disabled).
@@ -171,10 +211,13 @@ wal = true
 # Set to true to add metrics and tracing for database queries.
 ;instrument_queries = false
 
-################################### Data sources #########################
-[datasources]
-# Upper limit of data sources that Grafana will return. This limit is a temporary configuration and it will be deprecated when pagination will be introduced on the list data sources API.
-;datasource_limit = 5000
+# Set to true to delete auto-generated primary keys during migrations.
+# This is useful when databases have auto-generated primary keys enabled.
+;delete_auto_gen_ids = false
+
+# Set to true to skip dashboard UID migrations on startup.
+# Improves startup performance for instances with large numbers of annotations who do not plan to downgrade Grafana.
+;skip_dashboard_uid_migration_on_startup = false
 
 #################################### Cache server #############################
 [remote_cache]
@@ -183,7 +226,7 @@ wal = true
 
 # cache connectionstring options
 # database: will use Grafana primary database.
-# redis: config like redis server e.g. `addr=127.0.0.1:6379,pool_size=100,db=0,ssl=false`. Only addr is required. ssl may be 'true', 'false', or 'insecure'.
+# redis: config like redis server e.g. `network=tcp,addr=127.0.0.1:6379,pool_size=100,db=0,username=grafana,password=grafanaRocks,ssl=false`. Only addr is required. network may be 'tcp' or 'unix'. ssl may be 'true', 'false', or 'insecure'.
 # memcache: 127.0.0.1:11211
 ;connstr =
 
@@ -287,6 +330,9 @@ check_for_plugin_updates = false
 # Rudderstack SDK url, optional, only valid if rudderstack_write_key and rudderstack_data_plane_url is also set
 ;rudderstack_sdk_url =
 
+# Rudderstack v3 SDK, optional, defaults to false. If set, Rudderstack v3 SDK will be used instead of v1
+;rudderstack_v3_sdk_url =
+
 # Rudderstack Config url, optional, used by Rudderstack SDK to fetch source config
 ;rudderstack_config_url =
 
@@ -296,8 +342,24 @@ check_for_plugin_updates = false
 # Intercom secret, optional, used to hash user_id before passing to Intercom via Rudderstack
 ;intercom_secret =
 
+# Application Insights connection string. Specify an URL string to enable this feature.
+;application_insights_connection_string =
+
+# Optional. Specifies an Application Insights endpoint URL where the endpoint string is wrapped in backticks ``.
+;application_insights_endpoint_url =
+
+# Optional, defaults to true. Configure automatic route tracking for single page applications in Application Insights.
+# See https://learn.microsoft.com/en-us/azure/azure-monitor/app/application-insights-faq#is-there-a-way-to-see-fewer-events-per-transaction-when-i-use-the-application-insights-javascript-sdk
+;application_insights_auto_route_tracking =
+
 # Controls if the UI contains any links to user feedback forms
 ;feedback_links_enabled = true
+
+# Static context that is being added to analytics events
+;reporting_static_context = grafanaInstance=12, os=linux
+
+# Logs interaction events to the browser javascript console, intended for development only
+;browser_console_reporter = false
 
 #################################### Security ####################################
 [security]
@@ -313,8 +375,10 @@ admin_password = {{ grafana_admin_password|default('pigsty') }}
 # default admin email, created on startup
 ;admin_email = admin@localhost
 
-# used for signing
-;secret_key = SW2YcwTIb9zpOOhoPsMm
+# IMPORTANT: Set this to a unique, random string in production.
+# Used for signing. If you change it later you may need to re-encode secrets.
+# Example: openssl rand -hex 32
+;secret_key = CHANGE_ME_TO_A_RANDOM_SECRET
 
 # current key provider used for envelope encryption, default to static value specified by secret_key
 ;encryption_provider = secretKey.v1
@@ -330,6 +394,15 @@ admin_password = {{ grafana_admin_password|default('pigsty') }}
 
 # disable protection against brute force login attempts
 ;disable_brute_force_login_protection = false
+
+# max number of failed login attempts before user gets locked
+;brute_force_login_protection_max_attempts = 5
+
+# disable protection against brute force login attempts by username
+;disable_username_login_protection = false
+
+# disable protection against brute force login attempts by IP address
+; disable_ip_address_login_protection = true
 
 # set to true if you host Grafana behind HTTPS. default is false.
 ;cookie_secure = false
@@ -369,7 +442,7 @@ allow_embedding = true
 # Set Content Security Policy template used when adding the Content-Security-Policy header to your requests.
 # $NONCE in the template includes a random nonce.
 # $ROOT_PATH is server.root_url without the protocol.
-;content_security_policy_template = """script-src 'self' 'unsafe-eval' 'unsafe-inline' 'strict-dynamic' $NONCE;object-src 'none';font-src 'self';style-src 'self' 'unsafe-inline' blob:;img-src * data:;base-uri 'self';connect-src 'self' grafana.com ws://$ROOT_PATH wss://$ROOT_PATH;manifest-src 'self';media-src 'none';form-action 'self';"""
+;content_security_policy_template = """script-src 'self' 'unsafe-eval' 'unsafe-inline' 'strict-dynamic' $NONCE;object-src 'none';font-src 'self';style-src 'self' 'unsafe-inline' blob:;img-src * data:;base-uri 'self';connect-src 'self' grafana.com ws://$ROOT_PATH wss://$ROOT_PATH;manifest-src 'self';media-src 'none';form-action 'self' $FORM_ACTION_ADDITIONAL_HOSTS;"""
 
 # Enable adding the Content-Security-Policy-Report-Only header to your requests.
 # Allows you to monitor the effects of a policy without enforcing it.
@@ -378,12 +451,15 @@ allow_embedding = true
 # Set Content Security Policy Report Only template used when adding the Content-Security-Policy-Report-Only header to your requests.
 # $NONCE in the template includes a random nonce.
 # $ROOT_PATH is server.root_url without the protocol.
-;content_security_policy_report_only_template = """script-src 'self' 'unsafe-eval' 'unsafe-inline' 'strict-dynamic' $NONCE;object-src 'none';font-src 'self';style-src 'self' 'unsafe-inline' blob:;img-src * data:;base-uri 'self';connect-src 'self' grafana.com ws://$ROOT_PATH wss://$ROOT_PATH;manifest-src 'self';media-src 'none';form-action 'self';"""
-# Controls if old angular plugins are supported or not. This will be disabled by default in future release
-;angular_support_enabled = true
+;content_security_policy_report_only_template = """script-src 'self' 'unsafe-eval' 'unsafe-inline' 'strict-dynamic' $NONCE;object-src 'none';font-src 'self';style-src 'self' 'unsafe-inline' blob:;img-src * data:;base-uri 'self';connect-src 'self' grafana.com ws://$ROOT_PATH wss://$ROOT_PATH;manifest-src 'self';media-src 'none';form-action 'self' $FORM_ACTION_ADDITIONAL_HOSTS;"""
+
+# Space-separated list of additional hostnames to allow in the CSP form-action directive.
+# $FORM_ACTION_ADDITIONAL_HOSTS in the CSP template is replaced with this value.
+# 'self' should be included directly in the CSP template; this setting adds extra hosts.
+;form_action_additional_hosts =
 
 # List of additional allowed URLs to pass by the CSRF check, separated by spaces. Suggested when authentication comes from an IdP.
-;csrf_trusted_origins = example.com
+csrf_trusted_origins = localhost i.pigsty {{ inventory_hostname }} 127.0.0.1
 
 # List of allowed headers to be set by the user, separated by spaces. Suggested to use for if authentication lives behind reverse proxies.
 ;csrf_additional_headers =
@@ -391,8 +467,11 @@ allow_embedding = true
 # The CSRF check will be executed even if the request has no login cookie.
 ;csrf_always_check = false
 
-# Comma-separated list of plugins ids that won't be loaded inside the frontend sandbox
-;disable_frontend_sandbox_for_plugins =
+# Comma-separated list of plugins ids that will be loaded inside the frontend sandbox
+;enable_frontend_sandbox_for_plugins =
+
+# Comma-separated list of paths for POST/PUT URL in actions. Empty will allow anything that is not on the same origin
+;actions_allow_post_url =
 
 [security.encryption]
 # Defines the time-to-live (TTL) for decrypted data encryption keys stored in memory (cache).
@@ -417,10 +496,7 @@ allow_embedding = true
 # creating and deleting snapshots.
 ;public_mode = false
 
-# remove expired snapshot
-;snapshot_remove_expired = true
-
-#################################### Dashboards History ##################
+#################################### Dashboards ##################
 [dashboards]
 # Number dashboard versions to keep (per dashboard). Default: 20, Minimum: 1
 versions_to_keep = 100
@@ -431,6 +507,38 @@ min_refresh_interval = 100ms
 
 # Path to the default home dashboard. If this value is empty, then Grafana uses StaticRootPath + "dashboards/home.json"
 ;default_home_dashboard_path =
+
+################################### Data sources #########################
+[datasources]
+# Upper limit of data sources that Grafana will return. This limit is a temporary configuration and it will be deprecated when pagination will be introduced on the list data sources API.
+;datasource_limit = 5000
+
+# Number of queries to be executed concurrently. Only for the datasource supports concurrency.
+# For now only Loki and InfluxDB (with influxql) are supporting concurrency behind the feature flags.
+# Check datasource documentations for enabling concurrency.
+;concurrent_query_count = 10
+
+# Default behavior for the "Manage alerts via Alerting UI" toggle when configuring a data source.
+# It only works if the data source's `jsonData.manageAlerts` prop does not contain a previously configured value.
+;default_manage_alerts_ui_toggle = true
+
+# Default behavior for the "Allow as recording rules target" toggle when configuring a data source.
+# It only works if the data source's `jsonData.allowAsRecordingRulesTarget` prop does not contain a previously configured value.
+;default_allow_recording_rules_target_alerts_ui_toggle = true
+
+################################### SQL Data Sources #####################
+[sql_datasources]
+# Default maximum number of open connections maintained in the connection pool
+# when connecting to SQL based data sources
+max_open_conns_default = 32
+
+# Default maximum number of idle connections maintained in the connection pool
+# when connecting to SQL based data sources
+;max_idle_conns_default = 100
+
+# Default maximum connection lifetime used when connecting
+# to SQL based data sources.
+;max_conn_lifetime_default = 14400
 
 #################################### Users ###############################
 [users]
@@ -452,15 +560,22 @@ min_refresh_interval = 100ms
 # Require email validation before sign up completes
 ;verify_email_enabled = false
 
+# Redirect to default OrgId after login
+;login_default_org_id =
+
 # Background text for the user field on the login page
 ;login_hint = email or username
 ;password_hint = password
 
-# Default UI theme ("dark" or "light")
+# Default UI theme ("dark", "light" or "system")
 default_theme = light
 
 # Default UI language (supported IETF language tag, such as en-US)
-;default_language = en-US
+{% if language|default('en') == 'zh' %}
+default_language = zh-Hans
+{% else %}
+default_language = en-US
+{% endif %}
 
 # Path to a custom home page. Users are only redirected to this if the default home dashboard is used. It should match a frontend route and contain a leading slash.
 ;home_page =
@@ -470,14 +585,19 @@ default_theme = light
 ;external_manage_link_name =
 ;external_manage_info =
 
+
+# Deprecated: Assign your viewers to editors.
 # Viewers can edit/inspect dashboard settings in the browser. But not save the dashboard.
 ;viewers_can_edit = false
 
-# Editors can administrate dashboard, folders and teams they create
-;editors_can_admin = false
-
 # The duration in time a user invitation remains valid before expiring. This setting should be expressed as a duration. Examples: 6h (hours), 2d (days), 1w (week). Default is 24h (24 hours). The minimum supported duration is 15m (15 minutes).
 ;user_invite_max_lifetime_duration = 24h
+
+# The duration in time a verification email, used to update the email address of a user, remains valid before expiring. This setting should be expressed as a duration. Examples: 6h (hours), 2d (days), 1w (week). Default is 1h (1 hour).
+;verification_email_max_lifetime_duration = 1h
+
+# Frequency of updating a user's last seen time. The minimum supported duration is 5m (5 minutes). The maximum supported duration is 1h (1 hour).
+;last_seen_update_interval = 15m
 
 # Enter a comma-separated list of users login to hide them in the Grafana UI. These users are shown to Grafana admins and themselves.
 ; hidden_users =
@@ -507,7 +627,7 @@ default_theme = light
 # Login cookie name
 ;login_cookie_name = grafana_session
 
-# Disable usage of Grafana build-in login solution.
+# Disable usage of Grafana built-in login solution.
 ;disable_login = false
 
 # The maximum lifetime (duration) an authenticated user can be inactive before being required to login at next visit. Default is 7 days (7d). This setting should be expressed as a duration, e.g. 5m (minutes), 6h (hours), 10d (days), 2w (weeks), 1M (month). The lifetime resets at each successful token rotation.
@@ -533,12 +653,18 @@ default_theme = light
 # Deprecated, use auto_login option for specific provider instead.
 ;oauth_auto_login = false
 
+# Sets a custom oAuth error message. This is useful if you need to point the users to a specific location for support.
+;oauth_login_error_message = oauth.login.error
+
 # OAuth state max age cookie duration in seconds. Defaults to 600 seconds.
 ;oauth_state_cookie_max_age = 600
 
-# Skip forced assignment of OrgID 1 or 'auto_assign_org_id' for social logins
-# Deprecated, use skip_org_role_sync option for specific provider instead.
-;oauth_skip_org_role_update_sync = false
+# Minimum wait time in milliseconds for the server lock retry mechanism.
+# The server lock retry mechanism is used to prevent multiple Grafana instances from
+# simultaneously refreshing OAuth tokens. This mechanism waits at least this amount
+# of time before retrying to acquire the server lock. There are 5 retries in total.
+# The wait time between retries is calculated as random(n, n + 500)
+; oauth_refresh_token_server_lock_min_wait_ms = 1000
 
 # limit of api_key seconds to live before expiration
 ;api_key_max_seconds_to_live = -1
@@ -551,9 +677,6 @@ default_theme = light
 
 # Set to true to enable Azure authentication option for HTTP-based datasources.
 ;azure_auth_enabled = false
-
-# Set to skip the organization role from JWT login and use system's role assignment instead.
-; skip_org_role_sync = false
 
 # Use email lookup in addition to the unique ID provided by the IdP
 ;oauth_allow_insecure_email_lookup = false
@@ -569,6 +692,10 @@ default_theme = light
 # The header value will encode the namespace ("user:<id>", "api-key:<id>", "service-account:<id>")
 ;id_response_header_namespaces = user api-key service-account
 
+# Enables the use of managed service accounts for plugin authentication
+# This feature currently **only supports single-organization deployments**
+; managed_service_accounts_enabled = false
+
 #################################### Anonymous Auth ######################
 [auth.anonymous]
 # enable anonymous access
@@ -582,6 +709,9 @@ org_name = Pigsty
 
 # mask the Grafana version number for unauthenticated users
 ;hide_version = false
+
+# number of devices in total
+;device_limit =
 
 #################################### GitHub Auth ##########################
 [auth.github]
@@ -602,8 +732,15 @@ org_name = Pigsty
 ;allowed_organizations =
 ;role_attribute_path =
 ;role_attribute_strict = false
+;org_mapping =
 ;allow_assign_grafana_admin = false
 ;skip_org_role_sync = false
+;tls_skip_verify_insecure = false
+;tls_client_cert =
+;tls_client_key =
+;tls_client_ca =
+# GitHub OAuth apps does not provide refresh tokens and the access tokens never expires.
+;use_refresh_token = false
 
 #################################### GitLab Auth #########################
 [auth.gitlab]
@@ -623,6 +760,7 @@ org_name = Pigsty
 ;allowed_groups =
 ;role_attribute_path =
 ;role_attribute_strict = false
+;org_mapping =
 ;allow_assign_grafana_admin = false
 ;skip_org_role_sync = false
 ;tls_skip_verify_insecure = false
@@ -630,6 +768,9 @@ org_name = Pigsty
 ;tls_client_key =
 ;tls_client_ca =
 ;use_pkce = true
+;use_refresh_token = true
+;validate_id_token = false
+;jwk_set_url = https://www.googleapis.com/oauth2/v3/certs
 
 #################################### Google Auth ##########################
 [auth.google]
@@ -651,9 +792,17 @@ org_name = Pigsty
 ;allowed_groups =
 ;role_attribute_path =
 ;role_attribute_strict = false
+;org_mapping =
 ;allow_assign_grafana_admin = false
 ;skip_org_role_sync = false
+;tls_skip_verify_insecure = false
+;tls_client_cert =
+;tls_client_key =
+;tls_client_ca =
 ;use_pkce = true
+;use_refresh_token = true
+;validate_id_token = false
+;jwk_set_url = https://gitlab.com/oauth/discovery/keys
 
 #################################### Grafana.com Auth ####################
 [auth.grafana_com]
@@ -667,6 +816,7 @@ org_name = Pigsty
 ;scopes = user:email
 ;allowed_organizations =
 ;skip_org_role_sync = false
+;use_refresh_token = false
 
 #################################### Azure AD OAuth #######################
 [auth.azuread]
@@ -675,8 +825,12 @@ org_name = Pigsty
 ;enabled = false
 ;allow_sign_up = true
 ;auto_login = false
+;client_authentication =
 ;client_id = some_client_id
 ;client_secret = some_client_secret
+;managed_identity_client_id =
+;federated_credential_audience =
+;workload_identity_token_file =
 ;scopes = openid email profile
 ;auth_url = https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/authorize
 ;token_url = https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/token
@@ -685,10 +839,12 @@ org_name = Pigsty
 ;allowed_groups =
 ;allowed_organizations =
 ;role_attribute_strict = false
+;org_mapping =
 ;allow_assign_grafana_admin = false
 ;use_pkce = true
 # prevent synchronizing users organization roles
 ;skip_org_role_sync = false
+;use_refresh_token = true
 
 #################################### Okta OAuth #######################
 [auth.okta]
@@ -707,14 +863,25 @@ org_name = Pigsty
 ;allowed_groups =
 ;role_attribute_path =
 ;role_attribute_strict = false
+; org_attribute_path =
+; org_mapping =
 ;allow_assign_grafana_admin = false
 ;skip_org_role_sync = false
+;tls_skip_verify_insecure = false
+;tls_client_cert =
+;tls_client_key =
+;tls_client_ca =
 ;use_pkce = true
+;use_refresh_token = true
+;validate_id_token = false
+;# jwk_set_url requires tenant-id: https://<tenant-id>.okta.com/oauth2/v1/keys
+;jwk_set_url =
 
 #################################### Generic OAuth ##########################
 [auth.generic_oauth]
-;enabled = false
 ;name = OAuth
+;icon = signin
+;enabled = false
 ;allow_sign_up = true
 ;auto_login = false
 ;client_id = some_id
@@ -725,7 +892,11 @@ org_name = Pigsty
 ;email_attribute_path =
 ;login_attribute_path =
 ;name_attribute_path =
+;role_attribute_path =
+;role_attribute_strict = false
+;groups_attribute_path =
 ;id_token_attribute_name =
+;team_ids_attribute_path
 ;auth_url = https://foo.bar/login/oauth/authorize
 ;token_url = https://foo.bar/login/oauth/access_token
 ;api_url = https://foo.bar/user
@@ -734,9 +905,8 @@ org_name = Pigsty
 ;allowed_domains =
 ;team_ids =
 ;allowed_organizations =
-;role_attribute_path =
-;role_attribute_strict = false
-;groups_attribute_path =
+;org_attribute_path =
+;org_mapping =
 ;team_ids_attribute_path =
 ;tls_skip_verify_insecure = false
 ;tls_client_cert =
@@ -745,6 +915,10 @@ org_name = Pigsty
 ;use_pkce = false
 ;auth_style =
 ;allow_assign_grafana_admin = false
+;skip_org_role_sync = false
+;use_refresh_token = false
+;validate_id_token = false
+;jwk_set_url =
 
 #################################### Basic Auth ##########################
 [auth.basic]
@@ -753,6 +927,13 @@ org_name = Pigsty
 
 #################################### Auth Proxy ##########################
 [auth.proxy]
+{% if grafana_auth_proxy|default(false)|bool %}
+enabled = true
+header_name = X-WEBAUTH-USER
+header_property  = username
+whitelist = 127.0.0.1, {{ inventory_hostname }}, localhost, ::1
+enable_login_token = true
+{% endif %}
 ;enabled = false
 ;header_name = X-WEBAUTH-USER
 ;header_property = username
@@ -768,10 +949,14 @@ org_name = Pigsty
 #################################### Auth JWT ##########################
 [auth.jwt]
 ;enabled = true
+;enable_login_token = false
 ;header_name = X-JWT-Assertion
 ;email_claim = sub
 ;username_claim = sub
+;email_attribute_path = jmespath.email
+;username_attribute_path = jmespath.username
 ;jwk_set_url = https://foo.bar/.well-known/jwks.json
+;jwk_set_bearer_token_file = /path/to/token/file
 ;jwk_set_file = /path/to/jwks.json
 ;cache_ttl = 60m
 ;expect_claims = {"aud": ["foo", "bar"]}
@@ -779,11 +964,17 @@ org_name = Pigsty
 # Use in conjunction with key_file in case the JWT token's header specifies a key ID in "kid" field
 ;key_id = some-key-id
 ;role_attribute_path =
-;groups_attribute_path =
 ;role_attribute_strict = false
+;org_attribute_path =
+;org_mapping =
+;groups_attribute_path =
 ;auto_sign_up = false
 ;url_login = false
 ;allow_assign_grafana_admin = false
+;skip_org_role_sync = false
+;signout_redirect_url =
+;tls_client_ca =
+;tls_skip_verify_insecure = false
 
 #################################### Auth LDAP ##########################
 [auth.ldap]
@@ -829,6 +1020,22 @@ org_name = Pigsty
 # Default value is AzureCloud (i.e. public cloud)
 ;cloud = AzureCloud
 
+# A customized list of Azure cloud settings and properties, used by data sources which need this information when run in non-standard azure environments
+# When specified, this list will replace the default cloud list of AzureCloud, AzureChinaCloud, AzureUSGovernment and AzureGermanCloud
+;clouds_config = `[
+;		{
+;			"name":"CustomCloud1",
+;			"displayName":"Custom Cloud 1",
+;			"aadAuthority":"https://login.cloud1.contoso.com/",
+;			"properties":{
+;				"azureDataExplorerSuffix": ".kusto.windows.cloud1.contoso.com",
+;				"logAnalytics":            "https://api.loganalytics.cloud1.contoso.com",
+;				"portal":                  "https://portal.azure.cloud1.contoso.com",
+;				"prometheusResourceId":    "https://prometheus.monitor.azure.cloud1.contoso.com",
+;				"resourceManager":         "https://management.azure.cloud1.contoso.com"
+;			}
+;		}]`
+
 # Specifies whether Grafana hosted in Azure service with Managed Identity configured (e.g. Azure Virtual Machines instance)
 # If enabled, the managed identity can be used for authentication of Grafana in Azure services
 # Disabled by default, needs to be explicitly enabled
@@ -861,9 +1068,20 @@ org_name = Pigsty
 # Disabled by default, needs to be explicitly enabled
 ;user_identity_enabled = false
 
+# Specifies whether user identity authentication fallback credentials should be enabled in data sources
+# Enabling this allows data source creators to provide fallback credentials for backend initiated requests
+# e.g. alerting, recorded queries etc.
+# Enabled by default, needs to be explicitly disabled
+# Will not have any effect if user identity is disabled above
+;user_identity_fallback_credentials_enabled = true
+
 # Override token URL for Azure Active Directory
 # By default is the same as token URL configured for AAD authentication settings
 ;user_identity_token_url =
+
+# Override client authentication method for Azure Active Directory
+# By default is the same as client authentication method configured for AAD authentication settings
+;user_identity_client_authentication =
 
 # Override ADD application ID which would be used to exchange users token to an access token for the datasource
 # By default is the same as used in AAD authentication or can be set to another application (for OBO flow)
@@ -873,9 +1091,26 @@ org_name = Pigsty
 # By default is the same as used in AAD authentication or can be set to another application (for OBO flow)
 ;user_identity_client_secret =
 
+# Override the AAD managed identity client ID
+# By default is the same as used in AAD authentication or can be set to another managed identity (for OBO flow)
+;user_identity_managed_identity_client_id =
+
+# Override the AAD federated credential audience
+# By default is the same as used in AAD authentication or can be set to another audience (for OBO flow)
+;user_identity_federated_credential_audience =
+
+# Allows the usage of a custom token request assertion when Grafana is behind an authentication proxy
+# In most cases this will not need to be used. To enable this set the value to "username"
+# The default is empty and any other value will not enable this functionality
+;username_assertion =
+
 # Set the plugins that will receive Azure settings for each request (via plugin context)
 # By default this will include all Grafana Labs owned Azure plugins, or those that make use of Azure settings (Azure Monitor, Azure Data Explorer, Prometheus, MSSQL).
-;forward_settings_to_plugins = grafana-azure-monitor-datasource, prometheus, grafana-azure-data-explorer-datasource, mssql
+;forward_settings_to_plugins = grafana-azure-monitor-datasource, prometheus, grafana-azure-data-explorer-datasource, mssql, grafana-azureprometheus-datasourc
+
+# Specifies whether Entra password auth can be used for the MSSQL data source
+# Disabled by default, needs to be explicitly enabled
+;azure_entra_password_credentials_enabled = false
 
 #################################### Role-based Access Control ###########
 [rbac]
@@ -887,6 +1122,10 @@ org_name = Pigsty
 
 # Validate permissions' action and scope on role creation and update
 ; permission_validation_enabled = true
+
+[rbac.iam_client]
+# Enable IAM integration for role fetching
+; enabled = false
 
 #################################### SMTP / Emailing ##########################
 [smtp]
@@ -923,7 +1162,7 @@ org_name = Pigsty
 # Use space to separate multiple modes, e.g. "console file"
 ;mode = console file
 
-# Either "debug", "info", "warn", "error", "critical", default is "info"
+# Either "debug", "info", "warn", "error". Default is "info"
 ;level = info
 
 # optional settings to set different levels for specific loggers. Ex filters = sqlstore:debug
@@ -978,29 +1217,38 @@ org_name = Pigsty
 ;tag =
 
 [log.frontend]
-# Should Faro javascript agent be initialized
+# Enables the Grafana Faro javascript agent integration for capturing frontend performance and error events.
 ;enabled = false
 
-# Custom HTTP endpoint to send events to. Default will log the events to stdout.
+# Custom HTTP endpoint to send Grafana Faro events to. Default will send events to /log-grafana-javascript-agent and log the events to stdout.
 ;custom_endpoint = /log-grafana-javascript-agent
 
-# Requests per second limit enforced an extended period, for Grafana backend log ingestion endpoint (/log).
-;log_endpoint_requests_per_second_limit = 3
+# API Key for Grafana Faro custom endpoint
+;api_key =
 
-# Max requests accepted per short interval of time for Grafana backend log ingestion endpoint (/log).
-;log_endpoint_burst_limit = 15
+# level of internal logging for debugging Grafana Javascript Agent.
+# possible values are: 0 = OFF, 1 = ERROR, 2 = WARN, 3 = INFO, 4 = VERBOSE
+# more details: https://github.com/grafana/faro-web-sdk/blob/v1.3.7/docs/sources/tutorials/quick-start-browser.md#how-to-activate-debugging
+;internal_logger_level =
 
-# Should error instrumentation be enabled, only affects Grafana Javascript Agent
-;instrumentations_errors_enabled = true
+# Enables the Console instrumentation for Grafana Faro
+# See https://grafana.com/docs/grafana-cloud/monitor-applications/frontend-observability/instrument/console-instrumentation/
+;instrumentations_console_enabled = true
 
-# Should console instrumentation be enabled, only affects Grafana Javascript Agent
-;instrumentations_console_enabled = false
+# Enables the Performance instrumentation for Grafana Faro.
+# See https://grafana.com/docs/grafana-cloud/monitor-applications/frontend-observability/instrument/performance-instrumentation/
+;instrumentations_performance_enabled = true
 
-# Should webvitals instrumentation be enabled, only affects Grafana Javascript Agent
-;instrumentations_webvitals_enabled = false
+# Enables the Content Security Policy Violations instrumentation for Grafana Faro.
+# See https://grafana.com/docs/grafana-cloud/monitor-applications/frontend-observability/instrument/csp-violation-tracking/
+; instrumentations_csp_enabled = true
 
-# Api Key, only applies to Grafana Javascript Agent provider
-;api_key = testApiKey
+# Enables the Tracing instrumentation for Grafana Faro.
+# See https://grafana.com/docs/grafana-cloud/monitor-applications/frontend-observability/instrument/tracing-instrumentation/
+;instrumentations_tracing_enabled = true
+
+# Enables the bot filter for the Grafana Faro JavaScript agent integration. Default is `false`. When enabled, it will filter out requests from known bots and crawlers.
+;bot_filter_enabled = false
 
 #################################### Usage Quotas ########################
 [quota]
@@ -1043,6 +1291,9 @@ org_name = Pigsty
 # global limit of alerts
 ;global_alert_rule = -1
 
+# global limit of files uploaded to the SQL DB
+;global_file = 1000
+
 # global limit of correlations
 ; global_correlations = -1
 
@@ -1050,13 +1301,21 @@ org_name = Pigsty
 # This is not strictly enforced yet, but will be enforced over time.
 ;alerting_rule_group_rules = 100
 
+# Limit the number of query evaluation results per alert rule.
+# If the condition query of an alert rule produces more results than this limit,
+# the evaluation results in an error.
+;alerting_rule_evaluation_results = -1
+
 #################################### Unified Alerting ####################
 [unified_alerting]
 #Enable the Unified Alerting sub-system and interface. When enabled we'll migrate all of your alert rules and notification channels to the new system. New alert rules will be created and your notification channels will be converted into an Alertmanager configuration. Previous data is preserved to enable backwards compatibility but new data is removed.```
-enabled = false
+;enabled = true
 
 # Comma-separated list of organization IDs for which to disable unified alerting. Only supported if unified alerting is enabled.
 ;disabled_orgs =
+
+# Specify how long to wait for the alerting service to initialize
+;initialization_timeout = 30s
 
 # Specify the frequency of polling for admin config changes.
 # The interval string is a possibly signed sequence of decimal numbers, followed by a unit suffix (ms, s, m, h, d), e.g. 30s or 1m.
@@ -1066,25 +1325,79 @@ enabled = false
 # The interval string is a possibly signed sequence of decimal numbers, followed by a unit suffix (ms, s, m, h, d), e.g. 30s or 1m.
 ;alertmanager_config_poll_interval = 60s
 
-# The redis server address that should be connected to.
+# Maximum number of active and pending silences that a tenant can have at once. Default: 0 (no limit).
+;alertmanager_max_silences_count =
+
+# Maximum silence size in bytes. Default: 0 (no limit).
+;alertmanager_max_silence_size_bytes =
+
+# Redis server address or addresses. It can be a single Redis address if using Redis standalone,
+# or a list of comma-separated addresses if using Redis Cluster/Sentinel.
 ;ha_redis_address =
 
-# The username that should be used to authenticate with the redis server.
+# Set to true when using Redis in Cluster mode. Mutually exclusive with ha_redis_sentinel_mode_enabled.
+;ha_redis_cluster_mode_enabled = false
+
+# Set to true when using Redis in Sentinel mode. Mutually exclusive with ha_redis_cluster_mode_enabled.
+;ha_redis_sentinel_mode_enabled = false
+
+# Redis Sentinel master name. Only applicable when ha_redis_sentinel_mode_enabled is set to true.
+;ha_redis_sentinel_master_name =
+
+# The username that should be used to authenticate with Redis.
 ;ha_redis_username =
 
-# The password that should be used to authenticate with the redis server.
+# The password that should be used to authenticate with Redis.
 ;ha_redis_password =
 
-# The redis database, by default it's 0.
+# The username that should be used to authenticate with Redis Sentinel.
+# Only applicable when ha_redis_sentinel_mode_enabled is set to true.
+;ha_redis_sentinel_username =
+
+# The password that should be used to authenticate with Redis Sentinel.
+# Only applicable when ha_redis_sentinel_mode_enabled is set to true.
+;ha_redis_sentinel_password =
+
+# The Redis database. The default value is 0.
 ;ha_redis_db =
 
-# A prefix that is used for every key or channel that is created on the redis server
-# as part of HA for alerting.
+# A prefix that is used for every key or channel that is created on the Redis server as part of HA for alerting.
+# Useful if you plan to share Redis with multiple Grafana instances.
 ;ha_redis_prefix =
 
-# The name of the cluster peer that will be used as identifier. If none is
-# provided, a random one will be generated.
+# The name of the cluster peer to use as an identifier. If none is provided, a random one is generated.
 ;ha_redis_peer_name =
+
+# The maximum number of simultaneous Redis connections.
+;ha_redis_max_conns = 5
+
+# Enable TLS on the client used to communicate with the Redis server. This should be set to true
+# if using any of the other ha_redis_tls_* fields.
+;ha_redis_tls_enabled = false
+
+# Path to the PEM-encoded TLS client certificate file used to authenticate with the Redis server.
+# Required if using Mutual TLS.
+;ha_redis_tls_cert_path =
+
+# Path to the PEM-encoded TLS private key file. Also requires the client certificate to be configured.
+# Required if using Mutual TLS.
+;ha_redis_tls_key_path =
+
+# Path to the PEM-encoded CA certificates file. If not set, the host's root CA certificates are used.
+;ha_redis_tls_ca_path =
+
+# Overrides the expected name of the Redis server certificate.
+;ha_redis_tls_server_name =
+
+# Skips validating the Redis server certificate.
+;ha_redis_tls_insecure_skip_verify =
+
+# Overrides the default TLS cipher suite list.
+;ha_redis_tls_cipher_suites =
+
+# Overrides the default minimum TLS version.
+# Allowed values: VersionTLS10, VersionTLS11, VersionTLS12, VersionTLS13
+;ha_redis_tls_min_version =
 
 # Listen address/hostname and port to receive unified alerting messages for other Grafana instances. The port is used for both TCP and UDP. It is assumed other Grafana instances are also running on the same port. The default value is `0.0.0.0:9094`.
 ;ha_listen_address = "0.0.0.0:9094"
@@ -1111,22 +1424,50 @@ enabled = false
 # The interval string is a possibly signed sequence of decimal numbers, followed by a unit suffix (ms, s, m, h, d), e.g. 30s or 1m.
 ;ha_gossip_interval = "200ms"
 
+# Length of time to attempt to reconnect to a lost peer. Recommended to be short (<15m) when Grafana is running in a Kubernetes cluster.
+# The string is a possibly signed sequence of decimal numbers, followed by a unit suffix (ms, s, m, h, d), e.g. 30s or 1m.
+;ha_reconnect_timeout = 6h
+
 # The interval between gossip full state syncs. Setting this interval lower (more frequent) will increase convergence speeds
 # across larger clusters at the expense of increased bandwidth usage.
 # The interval string is a possibly signed sequence of decimal numbers, followed by a unit suffix (ms, s, m, h, d), e.g. 30s or 1m.
 ;ha_push_pull_interval = "60s"
 
-# Enable or disable alerting rule execution. The alerting UI remains visible. This option has a legacy version in the `[alerting]` section that takes precedence.
+# Enable single-node evaluation mode. When enabled, only one instance in the HA cluster evaluates
+# alert rules, reducing query load on data sources. Requires HA clustering to be configured.
+;ha_single_node_evaluation = false
+
+# The size of the message queue used to broadcast alerts from the primary instance to other instances
+# in single-node evaluation mode. Increase this value if you have many alert rules and see broadcast
+# messages being dropped. Only used when ha_single_node_evaluation is true.
+;ha_single_evaluation_alert_broadcast_queue_size = 200
+
+# Enable or disable alerting rule execution. The alerting UI remains visible.
 ;execute_alerts = true
 
-# Alert evaluation timeout when fetching data from the datasource. This option has a legacy version in the `[alerting]` section that takes precedence.
+# Alert evaluation timeout when fetching data from the datasource.
 # The timeout string is a possibly signed sequence of decimal numbers, followed by a unit suffix (ms, s, m, h, d), e.g. 30s or 1m.
 ;evaluation_timeout = 30s
 
-# Number of times we'll attempt to evaluate an alert rule before giving up on that evaluation. The default value is 1.
-;max_attempts = 1
+# Total number of evaluation attempts for an alert rule before giving up (including the initial attempt). The default value is 3.
+# The retry mechanism will stop if this number is reached or if the rule's evaluation interval is exceeded.
+# NOTE: For rules with short evaluation intervals, it's recommended to keep this value low and ensure that
+# retry delays are shorter than the rule's evaluation interval to avoid resource contention.
+;max_attempts = 3
 
-# Minimum interval to enforce between rule evaluations. Rules will be adjusted if they are less than this value  or if they are not multiple of the scheduler interval (10s). Higher values can help with resource management as we'll schedule fewer evaluations over time. This option has a legacy version in the `[alerting]` section that takes precedence.
+# The initial delay before retrying a failed alert evaluation. This is the starting point for exponential backoff.
+;initial_retry_delay = 1s
+
+# The maximum delay between retries during exponential backoff. Once this delay is reached, all subsequent retries will use this fixed interval.
+# For optimal performance, ensure the total time of all retries is less than the rule's evaluation interval to prevent retry attempts from overlapping with scheduled evaluations.
+;max_retry_delay = 4s
+
+# The randomization factor for exponential backoff retries. This adds jitter to retry delays to prevent thundering herd problems when multiple rules fail simultaneously.
+# Value must be between 0 and 1. With factor F, the actual delay will be randomly chosen
+# from [current_delay*(1-F), current_delay*(1+F)] where current_delay grows exponentially.
+# Default is 0.1.
+;randomization_factor = 0.1
+
 # The interval string is a possibly signed sequence of decimal numbers, followed by a unit suffix (ms, s, m, h, d), e.g. 30s or 1m.
 ;min_interval = 10s
 
@@ -1139,21 +1480,76 @@ enabled = false
 # The interval string is a possibly signed sequence of decimal numbers, followed by a unit suffix (ms, s, m, h, d), e.g. 30s or 1m.
 ;state_periodic_save_interval = 5m
 
+# If the feature flag 'alertingSaveStatePeriodic' is enabled, this is the size of the batch that is saved to the database at once.
+;state_periodic_save_batch_size = 1
+
+# Enable jitter for periodic state saves to distribute database load over time.
+# When enabled, batches of alert instances are saved with calculated delays between them,
+# preventing all instances from being written to the database simultaneously.
+# This helps reduce database load spikes during periodic saves, especially beneficial
+# in environments with many alert instances or high database contention.
+# The jitter delays are distributed within 85% of the save interval to ensure completion before the next cycle.
+;state_periodic_save_jitter_enabled = false
+
 # Disables the smoothing of alert evaluations across their evaluation window.
 # Rules will evaluate in sync.
 ;disable_jitter = false
 
+# Retention period for Alertmanager notification log entries.
+;notification_log_retention = 5d
+
+# Duration for which a resolved alert state transition will continue to be sent to the Alertmanager.
+;resolved_alert_retention = 15m
+
+# Defines the limit of how many alert rule versions
+# should be stored in the database for each alert rule in an organization including the current one.
+# 0 value means no limit
+;rule_version_record_limit= 0
+
+# The retention period for deleted alerting rules.
+# Determines how long deleted rules are retained before being permanently removed.
+# The retention duration must be specified using a time format with unit suffixes
+# such as ms, s, m, h, d (e.g., 30d for 30 days).
+# Default: 30d
+# 0 value means that rules are deleted permanently immediately.
+;deleted_rule_retention = 30d
+
+[unified_alerting.screenshots]
+# Enable screenshots in notifications. You must have either installed the Grafana image rendering
+# plugin, or set up Grafana to use a remote rendering service.
+# For more information on configuration options, refer to [rendering].
+;capture = false
+
+# The timeout for capturing screenshots. If a screenshot cannot be captured within the timeout then
+# the notification is sent without a screenshot. The maximum duration is 30 seconds. This timeout
+# should be less than the minimum Interval of all Evaluation Groups to avoid back pressure on alert
+# rule evaluation.
+;capture_timeout = 10s
+
+# The maximum number of screenshots that can be taken at the same time. This option is different from
+# concurrent_render_request_limit as max_concurrent_screenshots sets the number of concurrent screenshots
+# that can be taken at the same time for all firing alerts where as concurrent_render_request_limit sets
+# the total number of concurrent screenshots across all Grafana services.
+;max_concurrent_screenshots = 5
+
+# Uploads screenshots to the local Grafana server or remote storage such as Azure, S3 and GCS. Please
+# see [external_image_storage] for further configuration options. If this option is false then
+# screenshots will be persisted to disk for up to temp_data_lifetime.
+;upload_external_image_storage = false
+
 [unified_alerting.reserved_labels]
 # Comma-separated list of reserved labels added by the Grafana Alerting engine that should be disabled.
 # For example: `disabled_labels=grafana_folder`
-;disabled_labels =
+disabled_labels =
 
 [unified_alerting.state_history]
 # Enable the state history functionality in Unified Alerting. The previous states of alert rules will be visible in panels and in the UI.
 ; enabled = true
 
-# Select which pluggable state history backend to use. Either "annotations", "loki", or "multiple"
-# "loki" writes state history to an external Loki instance. "multiple" allows history to be written to multiple backends at once.
+# Select which pluggable state history backend to use. Either "annotations", "loki", "prometheus", or "multiple"
+# "loki" writes state history to an external Loki instance.
+# "prometheus" writes state history as GRAFANA_ALERTS metrics to a Prometheus-compatible data source.
+# "multiple" allows history to be written to multiple backends at once.
 # Defaults to "annotations".
 ; backend = "multiple"
 
@@ -1193,54 +1589,95 @@ enabled = false
 # Optional password for basic authentication on requests sent to Loki. Can be left blank.
 ; loki_basic_auth_password = "mypass"
 
+# For "loki" only.
+# Optional max query length for queries sent to Loki. Default is 721h which matches the default Loki value.
+; loki_max_query_length = 360h
+
+# For "loki" only.
+# Maximum size in bytes for queries sent to Loki. This limit is applied to user provided filters as well as system defined ones, e.g. applied by access control.
+# If filter exceeds the limit, API returns error with code "alerting.state-history.loki.requestTooLong".
+# Default is 64kb
+;loki_max_query_size = 65536
+
+# For "prometheus" only.
+# Target datasource UID for writing GRAFANA_ALERTS metrics.
+; prometheus_target_datasource_uid = "my-prometheus-uid"
+
+# For "prometheus" only.
+# Metric name for the GRAFANA_ALERTS metric. Default is "GRAFANA_ALERTS".
+; prometheus_metric_name = "GRAFANA_ALERTS"
+
+# For "prometheus" only.
+# Timeout for writing GRAFANA_ALERTS metrics to the target datasource. Default is 10s.
+; prometheus_write_timeout = 10s
+
 [unified_alerting.state_history.external_labels]
 # Optional extra labels to attach to outbound state history records or log streams.
 # Any number of label key-value-pairs can be provided.
 ; mylabelkey = mylabelvalue
 
-[unified_alerting.upgrade]
-# If set to true when upgrading from legacy alerting to Unified Alerting, grafana will first delete all existing
-# Unified Alerting resources, thus re-upgrading all organizations from scratch. If false or unset, organizations that
-# have previously upgraded will not lose their existing Unified Alerting data when switching between legacy and
-# Unified Alerting. Should be kept false when not needed as it may cause unintended data-loss if left enabled.
-;clean_upgrade = false
-
-#################################### Alerting ############################
-[alerting]
-# Disable legacy alerting engine & UI features
-;enabled = false
-
-# Makes it possible to turn off alert execution but alerting UI is visible
-;execute_alerts = true
-
-# Default setting for new alert rules. Defaults to categorize error and timeouts as alerting. (alerting, keep_state)
-;error_or_timeout = alerting
-
-# Default setting for how Grafana handles nodata or null values in alerting. (alerting, no_data, keep_state, ok)
-;nodata_or_nullvalues = no_data
-
-# Alert notifications can include images, but rendering many images at the same time can overload the server
-# This limit will protect the server from render overloading and make sure notifications are sent out quickly
-;concurrent_render_limit = 5
-
-# Default setting for alert calculation timeout. Default value is 30
-;evaluation_timeout_seconds = 30
-
-# Default setting for alert notification timeout. Default value is 30
-;notification_timeout_seconds = 30
-
-# Default setting for max attempts to sending alert notifications. Default value is 3
-;max_attempts = 3
-
-# Makes it possible to enforce a minimal interval between evaluations, to reduce load on the backend
-;min_interval_seconds = 1
+[unified_alerting.state_history.annotations]
+# This section controls retention of annotations automatically created while evaluating alert rules
+# when alerting state history backend is configured to be annotations (a setting [unified_alerting.state_history].backend
 
 # Configures for how long alert annotations are stored. Default is 0, which keeps them forever.
-# This setting should be expressed as a duration. Examples: 6h (hours), 10d (days), 2w (weeks), 1M (month).
-;max_annotation_age =
+# This setting should be expressed as an duration. Ex 6h (hours), 10d (days), 2w (weeks), 1M (month).
+max_age =
 
 # Configures max number of alert annotations that Grafana stores. Default value is 0, which keeps all alert annotations.
-;max_annotations_to_keep =
+max_annotations_to_keep =
+
+[unified_alerting.notification_history]
+# Enable the notification history functionality in Unified Alerting.
+# Alertmanager notification logs will be stored in Loki.
+; enabled = false
+
+# URL of the Loki instance.
+; loki_remote_url =
+
+# Optional tenant ID to attach to requests sent to Loki.
+; loki_tenant_id =
+
+# Optional username for basic authentication on requests sent to Loki. Can be left blank to disable basic auth.
+; loki_basic_auth_username =
+
+# Optional password for basic authentication on requests sent to Loki. Can be left blank.
+; loki_basic_auth_password =
+
+[unified_alerting.notification_history.external_labels]
+# Optional extra labels to attach to outbound notification history records or log streams.
+# Any number of label key-value-pairs can be provided.
+; mylabelkey = mylabelvalue
+
+[unified_alerting.prometheus_conversion]
+# Configuration options for converting Prometheus alerting and recording rules to Grafana rules.
+# These settings affect rules created via the Prometheus conversion API.
+
+# Offset the rule evaluation time for imported rules by a specified duration in the past.
+# This offset is applied and saved to the rule query during the conversion process from Prometheus to Grafana format.
+# The setting only affects rules imported after the configuration change is made and does not modify existing rules.
+# Accepts duration formats like: 30s, 1m, 1h.
+rule_query_offset = 1m
+
+# Default data source UID to use for query execution when importing Prometheus rules.
+# This default is used when the X-Grafana-Alerting-Datasource-UID header is not provided.
+# If not set, the header becomes required.
+default_datasource_uid = ds-prometheus
+
+#################################### Recording Rules #####################
+[recording_rules]
+# Enable recording rules.
+enabled = true
+
+# Request timeout for recording rule writes.
+timeout = 30s
+
+# Default data source UID to write to if not specified in the rule definition.
+default_datasource_uid =
+
+# Optional custom headers to include in recording rule write requests.
+[recording_rules.custom_headers]
+# exampleHeader = exampleValue
 
 #################################### Annotations #########################
 [annotations]
@@ -1272,6 +1709,49 @@ enabled = false
 # Configures max number of API annotations that Grafana keeps. Default value is 0, which keeps all API annotations.
 ;max_annotations_to_keep =
 
+[annotations.app_platform]
+# App Platform annotations API enables Kubernetes-style API access to annotations.
+# This provides a modern API for managing annotations via the grafana-app-sdk.
+
+# Enable the App Platform annotations API
+;enabled = false
+
+# Storage backend for annotations. Options: "legacy-sql" (default), "grpc", or "postgres"
+;store_backend = legacy-sql
+
+# Retention TTL for annotations - old data will be cleaned up
+;retention_ttl = 2160h
+
+# gRPC server address for remote annotation storage (only used when store_backend = "grpc")
+;grpc_address = localhost:9090
+
+# Enable TLS for gRPC connection (only used when store_backend = "grpc")
+;grpc_use_tls = false
+
+# Path to CA certificate file for TLS (optional, only used when grpc_use_tls = true)
+;grpc_tls_ca_file =
+
+# Skip TLS verification (insecure, for testing only, only used when grpc_use_tls = true)
+;grpc_tls_skip_verify = false
+
+# PostgreSQL connection string (only used when store_backend = "postgres")
+;postgres_connection_string =
+
+# Maximum number of connections in the Postgres pool (only used when store_backend = "postgres")
+;postgres_max_connections = 10
+
+# Maximum number of idle connections in the Postgres pool (only used when store_backend = "postgres")
+;postgres_max_idle_conns = 5
+
+# Maximum lifetime of a connection in the Postgres pool (only used when store_backend = "postgres")
+;postgres_conn_max_lifetime = 1h
+
+# TTL for tag query cache (only used when store_backend = "postgres")
+;postgres_tag_cache_ttl = 60s
+
+# Size of the tag query cache (only used when store_backend = "postgres")
+;postgres_tag_cache_size = 1000
+
 #################################### Explore #############################
 [explore]
 # Enable the Explore section
@@ -1290,7 +1770,7 @@ enabled = false
 #################################### News #############################
 [news]
 # Enable the news feed section
-news_feed_enabled = false
+; news_feed_enabled = true
 
 #################################### Query #############################
 [query]
@@ -1301,6 +1781,11 @@ news_feed_enabled = false
 [query_history]
 # Enable the Query history
 ;enabled = true
+
+#################################### Short Links #############################
+[short_links]
+# Short links that are never accessed will be deleted as cleanup. Time is set up in days. The default is -1 (never expire). Maximum value is 365.
+;expire_time = -1
 
 #################################### Internal Grafana Metrics ##########################
 # Metrics available at HTTP URL /metrics and /metrics/plugins/:pluginId
@@ -1335,6 +1820,8 @@ news_feed_enabled = false
 [grafana_com]
 ;url = https://grafana.com
 ;api_url = https://grafana.com/api
+# Grafana instance - Grafana.com integration SSO API token
+;sso_api_token = ""
 
 #################################### Distributed tracing ############
 # Opentracing is deprecated use opentelemetry instead
@@ -1389,6 +1876,9 @@ news_feed_enabled = false
 ; address = localhost:4317
 # Propagation specifies the text map propagation format: w3c, jaeger
 ; propagation = w3c
+# Toggles the insecure communication setting, defaults to `true`.
+# When set to `false`, the OTLP client will use TLS credentials with the default system cert pool for communication.
+; insecure = false
 
 #################################### External image storage ##########################
 [external_image_storage]
@@ -1407,14 +1897,16 @@ news_feed_enabled = false
 
 [external_image_storage.webdav]
 ;url =
-;public_url =
 ;username =
 ;password =
+;public_url =
 
 [external_image_storage.gcs]
 ;key_file =
 ;bucket =
 ;path =
+;enable_signed_urls = false
+;signed_url_expiration =
 
 [external_image_storage.azure_blob]
 ;account_name =
@@ -1429,6 +1921,8 @@ news_feed_enabled = false
 # Options to configure a remote HTTP image rendering service, e.g. using https://github.com/grafana/grafana-image-renderer.
 # URL to a remote HTTP image renderer service, e.g. http://localhost:8081/render, will enable Grafana to render panels and dashboards to PNG-images using HTTP requests to an external service.
 ;server_url =
+# Path to the PEM-encoded CA certificate file from the Image Renderer server.
+;ca_cert_file_path =
 # If the remote HTTP image renderer service runs on a different server than the Grafana server you may have to configure this to a URL where Grafana is reachable, e.g. http://grafana.domain/.
 ;callback_url =
 # An auth token that will be sent to and verified by the renderer. The renderer will deny any request without an auth token matching the one configured on the renderer side.
@@ -1441,18 +1935,24 @@ news_feed_enabled = false
 # Default is 5m. This should be more than enough for most deployments.
 # Change the value only if image rendering is failing and you see `Failed to get the render key from cache` in Grafana logs.
 ;render_key_lifetime = 5m
+# Default width for panel screenshot
+;default_image_width = 1000
+# Default height for panel screenshot
+;default_image_height = 500
+# Default scale for panel screenshot
+;default_image_scale = 1
 
 [panels]
 # If set to true Grafana will allow script tags in text panels. Not recommended as it enable XSS vulnerabilities.
-disable_sanitize_html = true
+disable_sanitize_html = false
 
 [plugins]
 enable_alpha = true
 ;app_tls_skip_verify_insecure = false
 # Enter a comma-separated list of plugin identifiers to identify plugins to load even if they are unsigned. Plugins with modified signatures are never loaded.
-;allow_loading_unsigned_plugins =
+allow_loading_unsigned_plugins = victoriametrics-logs-datasource,victoriametrics-metrics-datasource
 # Enable or disable installing / uninstalling / updating plugins directly from within Grafana.
-;plugin_admin_enabled = false
+plugin_admin_enabled = true
 ;plugin_admin_external_manage_enabled = false
 ;plugin_catalog_url = https://grafana.com/grafana/plugins/
 # Enter a comma-separated list of plugin identifiers to hide in the plugin catalog.
@@ -1460,12 +1960,20 @@ enable_alpha = true
 # Log all backend requests for core and external plugins.
 ;log_backend_requests = false
 # Disable download of the public key for verifying plugin signature.
-; public_key_retrieval_disabled = false
+public_key_retrieval_disabled = true
 # Force download of the public key for verifying plugin signature on startup. If disabled, the public key will be retrieved every 10 days.
 # Requires public_key_retrieval_disabled to be false to have any effect.
 ; public_key_retrieval_on_startup = false
 # Enter a comma-separated list of plugin identifiers to avoid loading (including core plugins). These plugins will be hidden in the catalog.
 ; disable_plugins =
+# Comma separated list of plugin ids to install as part of the startup process.
+# These will be installed, by default, asynchronously (in the background) while starting Grafana.
+; preinstall =
+# Comma separated list of plugin ids to install before the startup process
+# These will be installed before starting Grafana. Useful when used with provisioning.
+; preinstall_sync =
+# Disables preinstall feature. It has the same effect as setting preinstall to an empty list.
+; preinstall_disabled = false
 
 #################################### Grafana Live ##########################################
 [live]
@@ -1480,16 +1988,21 @@ enable_alpha = true
 
 # engine defines an HA (high availability) engine to use for Grafana Live. By default no engine used - in
 # this case Live features work only on a single Grafana server. Available options: "redis".
-# Setting ha_engine is an EXPERIMENTAL feature.
 ;ha_engine =
 
 # ha_engine_address sets a connection address for Live HA engine. Depending on engine type address format can differ.
 # For now we only support Redis connection address in "host:port" format.
-# This option is EXPERIMENTAL.
 ;ha_engine_address = "127.0.0.1:6379"
 
 # ha_engine_password allows setting an optional password to authenticate with the engine
 ;ha_engine_password = ""
+
+# ha_prefix is a prefix for keys in the HA engine. It's used to separate keys for different Grafana instances.
+;ha_prefix =
+
+# client_queue_max_size is the maximum size in bytes of the client queue
+# for Live connections. Defaults to 4MB.
+;client_queue_max_size =
 
 #################################### Grafana Image Renderer Plugin ##########################
 [plugin.grafana-image-renderer]
@@ -1519,6 +2032,13 @@ enable_alpha = true
 # Instruct headless browser instance whether to output its debug and error messages into running process of remote rendering service.
 # Default is false. This can be useful to enable (true) when troubleshooting.
 ;rendering_dumpio =
+
+# Instruct headless browser instance whether to register metrics for the duration of every rendering step. Default is false.
+# This can be useful to enable (true) when optimizing the rendering mode settings to improve the plugin performance or when troubleshooting.
+;rendering_timing_metrics =
+
+# This is a configuration for OTLP exporter with HTTP protocol, set this URL to enable tracing (ex: http://localhost:4318/v1/traces). Default to empty (tracing disabled).
+;rendering_tracing_url =
 
 # Additional arguments to pass to the headless browser instance. Default is --no-sandbox. The list of Chromium flags can be found
 # here (https://peter.sh/experiments/chromium-command-line-switches/). Multiple arguments is separated with comma-character.
@@ -1553,28 +2073,26 @@ enable_alpha = true
 ;grpc_host =
 ;grpc_port =
 
-[support_bundles]
-# Enable support bundle creation (default: true)
-#enabled = true
-# Only server admins can generate and view support bundles (default: true)
-#server_admin_only = true
-# If set, bundles will be encrypted with the provided public keys separated by whitespace
-#public_keys = ""
-
 [enterprise]
 # Path to a valid Grafana Enterprise license.jwt file
 ;license_path =
 
 [feature_toggles]
-# there are currently two ways to enable feature toggles in the `grafana.ini`.
-# you can either pass an array of feature you want to enable to the `enable` field or
-# configure each toggle by setting the name of the toggle to true/false. Toggles set to true/false
-# will take presidence over toggles in the `enable` list.
-enable = timeSeriesTable
-;enable = feature1,feature2
+# Feature toggles are configured in this section, each toggle is a key-value
+# pair with the toggle name as the key and the value as true/false.
+
+# The feature_toggles section supports feature flags of a number of types,
+# including boolean, string, integer, float, and structured values, following the OpenFeature specification.
 
 ;feature1 = true
 ;feature2 = false
+;feature3 = "foobar"
+;feature4 = 1.5
+;feature5 = { "foo": "bar" }
+
+# The `enable` entry is deprecated and will be removed in a future major
+# release. Use individual entries as shown above instead.
+;enable = feature1,feature2
 
 [date_formats]
 # For information on what formatting patterns that are supported https://momentjs.com/docs/#/displaying/
@@ -1596,6 +2114,11 @@ enable = timeSeriesTable
 # Default timezone for user preferences. Options are 'browser' for the browser local timezone or a timezone name from IANA Time Zone database, e.g. 'UTC' or 'Europe/Amsterdam' etc.
 ;default_timezone = browser
 
+[time_picker]
+# Custom quick ranges for the time picker. Each quick range has a display name, a from value, and a to value.
+# Format: [{"from":"now-5m","to":"now","display":"Last 5 minutes"},{"from":"now-15m","to":"now","display":"Last 15 minutes"}]
+;quick_ranges =
+
 [expressions]
 # Enable or disable the expressions functionality.
 ;enabled = true
@@ -1612,6 +2135,15 @@ enable = timeSeriesTable
 
 # Enable or disable loading other base map layers
 ;enable_custom_baselayers = true
+
+#################################### Support Bundles #####################################
+[support_bundles]
+# Enable support bundle creation (default: true)
+#enabled = true
+# Only server admins can generate and view support bundles (default: true)
+#server_admin_only = true
+# If set, bundles will be encrypted with the provided public keys separated by whitespace
+#public_keys = ""
 
 # Move an app plugin referenced by its id (including all its pages) to a specific navigation section
 [navigation.app_sections]
@@ -1635,21 +2167,75 @@ enable = timeSeriesTable
 ; show_ui = true
 ; allow_insecure = false
 
-################################## Feature Management ##############################################
-[feature_management]
-# Options to configure the experimental Feature Toggle Admin Page feature, which is behind the `featureToggleAdminPage` feature toggle. Use at your own risk.
-# Allow editing of feature toggles in the feature management page
-;allow_editing = false
-# Allow customization of URL for the controller that manages feature toggles
-;update_webhook =
-# Allow configuring an auth token for feature management update requests
-;update_webhook_token =
-# Hide specific feature toggles from the feature management page
-;hidden_toggles =
-# Disable updating specific feature toggles in the feature management page
-;read_only_toggles =
-
 #################################### Public Dashboards #####################################
 [public_dashboards]
 # Set to false to disable public dashboards
 ;enabled = true
+
+###################################### Cloud Migration ######################################
+[cloud_migration]
+# Set to false to disable the Cloud Migration feature
+;enabled = true
+# Set to true to enable target-side migration UI
+;is_target = false
+# Token used to send requests to grafana com
+;gcom_api_token = ""
+# How long to wait for a request sent to gms to start a snapshot to complete
+;start_snapshot_timeout = 5s
+# How long to wait for a request sent to gms to validate a key to complete
+;validate_key_timeout = 5s
+# How long to wait for a request sent to gms to get a snapshot status to complete
+;get_snapshot_status_timeout = 5s
+# How long to wait for a request sent to gms to create a presigned upload url
+;create_upload_url_timeout = 5s
+# How long to wait for a request sent to gms to report an event
+;report_event_timeout = 5s
+# How long to wait for a request to fetch an instance to complete
+;fetch_instance_timeout = 5s
+# How long to wait for a request to create an access policy to complete
+;create_access_policy_timeout = 5s
+# How long to wait for a request to create to fetch an access policy to complete
+;fetch_access_policy_timeout = 5s
+# How long to wait for a request to create to delete an access policy to complete
+;delete_access_policy_timeout = 5s
+# The domain name used to access cms
+;domain = grafana-dev.net
+# Folder used to store snapshot files. Defaults to the home dir
+;snapshot_folder = ""
+# How frequently should the frontend UI poll for changes while resources are migrating
+;frontend_poll_interval = 2s
+# Controls how the Alert Rules are migrated. Available choices: "paused" and "unchanged". Default: "paused".
+# With "paused", all Alert Rules will be created in Paused state. This is helpful to avoid double notifications.
+# With "unchanged", all Alert Rules will be created with the pause state unchanged coming from the source instance.
+;alert_rules_state = "paused"
+# Either "db" to store snapshots in the database or "fs" to store in the file system.
+;resource_storage_type = "db"
+
+###################################### Secrets Manager ######################################
+[secrets_manager]
+# Current key provider used for envelope encryption
+;encryption_provider = secret_key.v1
+
+# These flags are required in on-prem installations for GitSync to work
+#
+# Whether to register the MT CRUD API
+;register_api_server = true
+# Whether to create the MT secrets management database
+;run_secrets_db_migrations = true
+# Whether to run the data key id migration. Requires that RunSecretsDBMigrations is also true.
+;run_data_key_migration = true
+
+[secrets_manager.encryption.secret_key.v1]
+# IMPORTANT: Set this to a unique, random string in production.
+# Used to encrypt data keys.
+# Example: openssl rand -hex 32
+;secret_key = CHANGE_ME_TO_A_RANDOM_SECRET
+
+
+################################## Frontend development configuration ###################################
+# Warning! Any settings placed in this section will be available on `process.env.frontend_dev_{foo}` within frontend code
+# Any values placed here may be accessible to the UI. Do not place sensitive information here.
+[frontend_dev]
+# Should UI tests fail when console log/warn/erroring?
+# Does not affect the result when running on CI - only for allowing devs to choose this behaviour locally
+; fail_tests_on_console = true

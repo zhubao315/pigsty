@@ -1,25 +1,24 @@
 ---
 galaxy_info:
   role_name: infra
-  description: deploy pigsty infra components
+  description: init infra module on pigsty managed nodes
   min_ansible_version: "2.9"
-  author: 'Ruohang Feng'
-  license: GPLv3
+  author: 'Ruohang Feng / @Vonng / rh@vonng.com'
+  license: Apache-2.0 for Grafana
   platforms:
     - name: EL
-      versions: [ 7, 8 , 9 ]
+      versions: [all]
     - name: Ubuntu
-      versions: [ 22.04, 20.04 ]
+      versions: [all]
     - name: Debian
-      versions: [ 12, 11 ]
+      versions: [all]
   galaxy_tags:
     - pigsty
-    - prometheus
-    - altermanager
-    - pushgateway
-    - blackbox_exporter
     - grafana
-    - loki
-    - tempo
-    - mimir
+    - victoria-metrics
+    - victoria-logs
+    - victoria-traces
+    - vmalert
+    - alertmanager
+    - blackbox_exporter
 ...

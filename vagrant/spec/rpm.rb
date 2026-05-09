@@ -1,9 +1,9 @@
-# pigsty building environment with 3 EL nodes: centos7.9 / rocky8.9 / rocky9.3
+# rpm: pigsty current Enterprise Linux building environment templates: EL9 / EL10
 
 Specs = [
 
-  { "name" => "build-el7"     , "ip" => "10.10.10.7"    , "cpu" => "16"    , "mem" => "32768"    , "image" =>  "generic/centos7"    },
-  { "name" => "build-el8"     , "ip" => "10.10.10.8"    , "cpu" => "16"    , "mem" => "32768"    , "image" =>  "generic/rocky8"     },
-  { "name" => "build-el9"     , "ip" => "10.10.10.9"    , "cpu" => "16"    , "mem" => "32768"    , "image" =>  "generic/rocky9"     },
+  # EL 9 / 10 (Rocky Linux Cloud Image)
+  { "name" => "el9",    "ip" => "10.10.10.9" ,  "cpu" => "2",  "mem" => "2048",  "image" =>  "cloud-image/rocky-9"  },
+  { "name" => "el10",   "ip" => "10.10.10.10",  "cpu" => "2",  "mem" => "2048",  "image" =>  "cloud-image/rocky-10" },
 
 ]

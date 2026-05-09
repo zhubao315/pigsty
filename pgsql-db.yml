@@ -4,11 +4,12 @@
 # File      :   pgsql-db.yml
 # Desc      :   create database on existing cluster
 # Ctime     :   2021-02-27
-# Mtime     :   2022-12-29
+# Mtime     :   2025-12-29
 # Path      :   pgsql-db.yml
 # Deps      :   templates/pg-db.sql
-# Author    :   Ruohang Feng (rh@vonng.com)
-# License   :   AGPLv3
+# Docs      :   https://pigsty.io/docs/pgsql/playbook
+# License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 #==============================================================#
 
 
@@ -40,6 +41,7 @@
 #   vars:
 #     pg_databases:                       # define business databases on this cluster, array of database definition
 #       - name: meta                      # REQUIRED, `name` is the only mandatory field of a database definition
+#         state: create                   # optional, cloud be create (default), absent (drop db), recreate (drop then recreate)
 #         baseline: cmdb.sql              # optional, database sql baseline path, (relative path among ansible search path, e.g files/)
 #         pgbouncer: true                 # optional, add this database to pgbouncer database list? true by default
 #         schemas: [pigsty]               # optional, additional schemas to be created, array of schema names
@@ -47,13 +49,19 @@
 #           - { name: postgis , schema: public } # install postgis on schema `public`
 #           - { name: timescaledb }              # install timescaledb extension
 #         comment: pigsty meta database   # optional, comment string for this database
-#         owner: postgres                # optional, database owner, postgres by default
-#         template: template1            # optional, which template to use, template1 by default
-#         encoding: UTF8                 # optional, database encoding, UTF8 by default. (MUST same as template database)
-#         locale: C                      # optional, database locale, C by default.  (MUST same as template database)
-#         lc_collate: C                  # optional, database collate, C by default. (MUST same as template database)
-#         lc_ctype: C                    # optional, database ctype, C by default.   (MUST same as template database)
-#         tablespace: pg_default         # optional, default tablespace, 'pg_default' by default.
+#         owner: postgres                # optional, database owner, current user if not specified
+#         template: template1            # optional, template database to use, template1 by default
+#         strategy: FILE_COPY            # optional, clone strategy: FILE_COPY or WAL_LOG (PG15+), default to PG's default
+#         encoding: UTF8                 # optional, inherited from template / cluster if not defined (UTF8)
+#         locale: C                      # optional, inherited from template / cluster if not defined (C)
+#         lc_collate: C                  # optional, inherited from template / cluster if not defined (C)
+#         lc_ctype: C                    # optional, inherited from template / cluster if not defined (C)
+#         locale_provider: libc          # optional, locale provider: libc, icu, builtin (PG15+)
+#         icu_locale: en-US              # optional, icu locale for icu locale provider (PG15+)
+#         icu_rules: ''                  # optional, icu rules for icu locale provider (PG16+)
+#         builtin_locale: C.UTF-8        # optional, builtin locale for builtin locale provider (PG17+)
+#         tablespace: pg_default         # optional, default tablespace, pg_default by default
+#         is_template: false             # optional, mark database as template, allowing clone by any user with CREATEDB privilege
 #         allowconn: true                # optional, allow connection, true by default. false will disable connect at all
 #         revokeconn: false              # optional, revoke public connection privilege. false by default. (leave connect with grant option to owner)
 #         register_datasource: true      # optional, register this database to grafana datasources? true by default
@@ -61,9 +69,9 @@
 #         pool_auth_user: dbuser_meta    # optional, all connection to this pgbouncer database will be authenticated by this user
 #         pool_mode: transaction         # optional, pgbouncer pool mode at database level, default transaction
 #         pool_size: 64                  # optional, pgbouncer pool size at database level, default 64
-#         pool_size_reserve: 32          # optional, pgbouncer pool size reserve at database level, default 32
+#         pool_reserve: 32               # optional, pgbouncer pool size reserve at database level, default 32
 #         pool_size_min: 0               # optional, pgbouncer pool size min at database level, default 0
-#         pool_max_db_conn: 100          # optional, max database connections at database level, default 100
+#         pool_connlimit: 100            # optional, max database connections at database level, default 100
 #       - { name: grafana  ,owner: dbuser_grafana  ,revokeconn: true ,comment: grafana primary database }
 #       - { name: bytebase ,owner: dbuser_bytebase ,revokeconn: true ,comment: bytebase primary database }
 #       - { name: kong     ,owner: dbuser_kong     ,revokeconn: true ,comment: kong the api gateway database }
@@ -71,14 +79,14 @@
 #       - { name: wiki     ,owner: dbuser_wiki     ,revokeconn: true ,comment: wiki meta database }
 #--------------------------------------------------------------#
 - name: PGSQL DB
-  become: yes
+  become: true
   hosts: all
   gather_facts: no
   tasks:
 
     #----------------------------------------------------------#
     # Validate dbname and database definition        [preflight]
-    # ---------------------------------------------------------#
+    #----------------------------------------------------------#
     - name: preflight
       tags: [ preflight , always ]
       connection: local
@@ -88,7 +96,7 @@
             that:
               - dbname is defined
               - dbname != ''
-              - dbname != 'postgres'
+              #- dbname != 'postgres'
             fail_msg: variable 'pg_database' should be specified (-e dbname=<name>)
 
         - name: get database definition
@@ -108,9 +116,10 @@
             msg: "{{ db_def }}"
 
     #----------------------------------------------------------#
-    # Create Postgres Database                        [postgres]
-    # ---------------------------------------------------------#
-    # create database according to database definition
+    # Create or Drop Postgres Database                [postgres]
+    #----------------------------------------------------------#
+    # create or drop database according to database definition
+    # when db_def.state == 'absent', the database will be dropped
     - include_tasks: roles/pgsql/tasks/database.yml
       tags: postgres
       when: pg_role == 'primary'
@@ -119,17 +128,28 @@
 
     #----------------------------------------------------------#
     # Create Grafana Datasource                        [grafana]
-    # ---------------------------------------------------------#
-    # register grafana database as grafana datasource
-    - include_tasks: roles/pgsql/tasks/register_grafana.yml
-      ignore_errors: yes
-      tags: [ register, grafana ]
+    #----------------------------------------------------------#
+    # register grafana database as grafana datasource (skip if state=absent)
+    - include_tasks: roles/pg_monitor/tasks/register_grafana.yml
+      ignore_errors: true
+      tags: [ register, grafana, add_ds ]
+      when: db_def.state is not defined or db_def.state != 'absent'
+      vars: { database: "{{ db_def }}" }
+
+    #----------------------------------------------------------#
+    # Remove Grafana Datasource                     [unregister]
+    #----------------------------------------------------------#
+    # unregister grafana database datasource (only when state=absent)
+    - include_tasks: roles/pg_remove/tasks/grafana.yml
+      ignore_errors: true
+      tags: [ unregister, grafana, rm_ds ]
+      when: db_def.state is defined and db_def.state == 'absent'
       vars: { database: "{{ db_def }}" }
 
 
     #----------------------------------------------------------#
     # Refresh Pgbouncer Database Configuration       [pgbouncer]
-    # ---------------------------------------------------------#
+    #----------------------------------------------------------#
     - name: refresh pgbouncer databases
       tags: pgbouncer
       when: db_def.pgbouncer is not defined or db_def.pgbouncer|bool
@@ -142,10 +162,10 @@
             group: postgres
             mode: 0600
             content: |
+              # pgbouncer database list
               {% for db in pg_databases %}
-              {% if 'pgbouncer' not in db or db.pgbouncer|bool %}
-              {% set connstr = "host=" + pg_localhost|default('/var/run/postgresql')|string %}
-              {% if pgbouncer_redirect_to is defined and pgbouncer_redirect_to != '' %}{% set db_host = "host=" + pgbouncer_redirect_to %}{% endif %}
+              {% if ('pgbouncer' not in db or db.pgbouncer|bool) and (db.state is not defined or db.state != 'absent') %}
+              {% if pgbouncer_redirect_to is defined and pgbouncer_redirect_to != '' %}{% set connstr = "host=" + pgbouncer_redirect_to|string %}{% else %}{% set connstr = "host=" + pg_localhost|default('/var/run/postgresql')|string %}{% endif %}
               {% if 'pool_auth_user' in db %}{% set connstr = connstr + " auth_user=" + db.pool_auth_user|string %}{% endif %}
               {% if 'pool_mode' in db %}{% set connstr = connstr + " pool_mode=" + db.pool_mode|string %}{% endif %}
               {% if 'pool_size' in db %}{% set connstr = connstr + " pool_size=" + db.pool_size|string %}{% endif %}

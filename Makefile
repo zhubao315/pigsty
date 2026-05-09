@@ -2,67 +2,86 @@
 # File      :   Makefile
 # Desc      :   pigsty shortcuts
 # Ctime     :   2019-04-13
-# Mtime     :   2024-05-17
+# Mtime     :   2026-03-05
 # Path      :   Makefile
-# Author    :   Ruohang Feng (rh@vonng.com)
-# License   :   AGPLv3
+# License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 #==============================================================#
 # pigsty version string
-VERSION?=v2.7.0
+VERSION?=v4.3.0
+
+# detect architecture
+ARCH?=x86_64
+UNAME_ARCH := $(shell uname -m)
+ifeq ($(UNAME_ARCH),arm64)
+	ARCH := aarch64
+else ifeq ($(UNAME_ARCH),aarch64)
+	ARCH := aarch64
+else
+	ARCH := $(UNAME_ARCH)
+endif
 
 # variables
 SRC_PKG=pigsty-$(VERSION).tgz
 APP_PKG=pigsty-app-$(VERSION).tgz
+DBA_PKG=pigsty-dba-$(VERSION).tgz
 DOCKER_PKG=pigsty-docker-$(VERSION).tgz
-EL7_PKG=pigsty-pkg-$(VERSION).el7.x86_64.tgz
-EL8_PKG=pigsty-pkg-$(VERSION).el8.x86_64.tgz
-EL9_PKG=pigsty-pkg-$(VERSION).el9.x86_64.tgz
-D11_PKG=pigsty-pkg-$(VERSION).debian11.x86_64.tgz
-D12_PKG=pigsty-pkg-$(VERSION).debian12.x86_64.tgz
-U20_PKG=pigsty-pkg-$(VERSION).ubuntu20.x86_64.tgz
-U22_PKG=pigsty-pkg-$(VERSION).ubuntu22.x86_64.tgz
+EL8_PKG=pigsty-pkg-$(VERSION).el8.${ARCH}.tgz
+EL9_PKG=pigsty-pkg-$(VERSION).el9.${ARCH}.tgz
+EL10_PKG=pigsty-pkg-$(VERSION).el10.${ARCH}.tgz
+D12_PKG=pigsty-pkg-$(VERSION).d12.${ARCH}.tgz
+D13_PKG=pigsty-pkg-$(VERSION).d13.${ARCH}.tgz
+U22_PKG=pigsty-pkg-$(VERSION).u22.${ARCH}.tgz
+U24_PKG=pigsty-pkg-$(VERSION).u24.${ARCH}.tgz
+U26_PKG=pigsty-pkg-$(VERSION).u26.${ARCH}.tgz
+META?=10.10.10.10
+OS?=el9
+PKG?=""
+#PKG?=pro
+
+# append / to PKG if not already present
+ifeq ($(filter %/,$(PKG)),)
+ifneq ($(PKG),)
+PKG:=$(PKG)/
+endif
+endif
 
 
 ###############################################################
 #                      1. Quick Start                         #
 ###############################################################
-# run with nopass SUDO user (or root) on CentOS 7.x node
+# run with nopass SUDO user (or root) on Linux node
 default: tip
 tip:
+	echo $(ARCH)
 	@echo "# Run on Linux node with nopass sudo & ssh access"
-	@echo 'bash -c "$$(curl -fsSL https://get.pigsty.cc/install)"'
+	@echo 'curl -fsSL https://repo.pigsty.io/get | bash'
 	@echo "./bootstrap     # prepare local repo & ansible"
 	@echo "./configure     # pre-check and templating config"
-	@echo "./install.yml   # install pigsty on current node"
+	@echo "./deploy.yml    # install pigsty on current node"
 
 # print pkg download links
 link:
-	@echo 'bash -c "$$(curl -fsSL https://get.pigsty.cc/install)"'
-	@echo "[Github Download]"
-	@echo "curl -SL https://github.com/Vonng/pigsty/releases/download/${VERSION}/${SRC_PKG} | gzip -d | tar -xC ~ ; cd ~/pigsty"
-	@echo "[CDN Download]"
-	@echo "curl -SL https://get.pigsty.cc/${VERSION}/${SRC_PKG} | gzip -d | tar -xC ~ ; cd ~/pigsty"
-
+	@echo 'curl -fsSL https://repo.pigsty.io/get | bash'
 
 # serve a local docs with docsify or python http
 doc:
 	docs/serve
 
 #-------------------------------------------------------------#
-# there are 3 steps launching pigsty:
-all: bootstrap configure install
-
 # (1). BOOTSTRAP  pigsty pkg & util preparedness
+boot: bootstrap
 bootstrap:
-	./boostrap
+	./bootstrap
 
 # (2). CONFIGURE  pigsty in interactive mode
-config:
+conf: configure
+configure:
 	./configure
 
-# (3). INSTALL    pigsty on current node
-install:
-	./install.yml
+# (3). DEPLOY     pigsty on current node
+deploy:
+	./deploy.yml
 ###############################################################
 
 
@@ -74,7 +93,7 @@ install:
 #  (2). Download      :   shortcuts for downloading resources
 #  (3). Configure     :   shortcuts for configure pigsty
 #  (4). Install       :   shortcuts for running playbooks
-#  (5). Sandbox       :   shortcuts for mange sandbox vm nodes
+#  (5). Sandbox       :   shortcuts for manage sandbox vm nodes
 #  (6). Testing       :   shortcuts for testing features
 #  (7). Develop       :   shortcuts for dev purpose
 #  (8). Release       :   shortcuts for release and publish
@@ -86,13 +105,13 @@ install:
 ###############################################################
 #                      2. Download                            #
 ###############################################################
-# There are two things needs to be downloaded:
+# There are two things that need to be downloaded:
 #    pigsty.tgz    :   source code
-#    pkg.tgz       :   offline rpm packages (build under 7.9)
+#    pkg.tgz       :   offline rpm packages (optional)
 #
 # get latest stable version to ~/pigsty
 src:
-	curl -SL https://github.com/Vonng/pigsty/releases/download/${VERSION}/${SRC_PKG} -o ~/pigsty.tgz
+	curl -SL https://github.com/pgsty/pigsty/releases/download/${VERSION}/${SRC_PKG} -o ~/pigsty.tgz
 ###############################################################
 
 
@@ -100,12 +119,17 @@ src:
 ###############################################################
 #                      3. Configure                           #
 ###############################################################
-# there are several things needs to be checked before install
+# there are several things that need to be checked before deploy
 # use ./configure or `make config` to run interactive wizard
 # it will install ansible (from offline rpm repo if available)
 
 # common interactive configuration procedure
-c: config
+c: configure
+
+# validate config inventory
+v: validate
+validate:
+	bin/validate
 ###############################################################
 
 
@@ -113,43 +137,82 @@ c: config
 ###############################################################
 #                      4. Install                             #
 ###############################################################
-# pigsty is installed via ansible-playbook
+# pigsty is deployed via ansible-playbook
 
 # install pigsty on meta nodes
 infra:
 	./infra.yml
 
 # rebuild repo
-repo:
-	./infra.yml --tags=repo
+repo: repo-build node-repo
 
 # write upstream repo to /etc/yum.repos.d
 repo-upstream:
 	./infra.yml --tags=repo_upstream
 
 repo-check:
-	./install.yml -t node_repo,node_pkg,infra_pkg,pg_install
+	./deploy.yml -t node_repo,node_pkg,infra_pkg,pg_pkg
 
-# download repo packages
+# re-build local repo
 repo-build:
-	ansible infra -b -a 'rm -rf /www/pigsty/repo_complete'
-	./infra.yml --tags=repo_upstream,repo_build
+	./infra.yml -t repo_build
 
-# init prometheus
-prometheus:
-	./infra.yml --tags=prometheus
+# add extra packages to local repo
+repo-add:
+	./infra.yml -t repo_build -t repo_upstream,repo_cache,repo_pkg -e '{"repo_packages":[],"repo_url_packages":[]}'
+
+repo-clean:
+	ansible all -b -a 'rm -rf /www/pigsty/repo_complete'
+
+node-repo:
+	./node.yml -t node_repo
+
+node-pkg:
+	./node.yml -t node_pkg
+
+node-upstream:
+	./node.yml -t node_repo -e node_repo_modules=node,pgsql,infra,local
+
+redeploy: repo-clean
+	./deploy.yml
 
 # init grafana
 grafana:
 	./infra.yml --tags=grafana
+	./pgsql.yml --tags=register_ds
 
-# init loki
-loki:
-	./infra.yml --tags=loki -e loki_clean=true
+# init vlogs & vector
+vv: vlogs vector
+vlogs:
+	./infra.yml --tags=vlogs -e vlogs_clean=true
+vector:
+	./node.yml --tags=vector -e vector_clean=true -e vector_read_from=beginning
+
+# nginx & certbot
+nginx:
+	./infra.yml -t nginx
+cert:
+	./infra.yml -t nginx_certbot,nginx_reload -e certbot_sign=true
 
 # init docker
 docker:
 	./docker.yml
+app:
+	./app.yml
+
+# claude
+claude:
+	./vibe.yml -t nodejs,claude
+
+# install & uninstall pgsql (dangerous!!)
+pgsql-add:
+	./infra.yml -t repo_build
+	./pgsql.yml
+pgsql-rm:
+	./pgsql-rm.yml -e pg_uninstall=true
+pgsql-ext: repo-add
+	./infra.yml -t repo_build
+	./pgsql.yml -t pg_ext
 
 ###############################################################
 
@@ -157,7 +220,7 @@ docker:
 
 
 ###############################################################
-#                       5. Sandbox                            #
+#                       5. Vagrant                            #
 ###############################################################
 # shortcuts to pull up vm nodes with vagrant on your own MacOS
 # DO NOT RUN THESE SHORTCUTS ON YOUR META NODE!!!
@@ -191,23 +254,13 @@ dns:
 #------------------------------#
 # 3. start
 #------------------------------#
-# start will pull-up node and write ssh-config
-# it may take a while to download centos/7 box for the first time
+# start will pull up node and write ssh-config
+# it may take a while to download the box for the first time
 start: up ssh      # 1-node version
-ssh:               # add current ssh config to your ~/.ssh/pigsty_config
+ssh:               # add current vagrant ssh config to your ~/.ssh/pigsty_config
 	vagrant/ssh
-sshb:              # add build ssh config to your ~/.ssh/build_config
-	vagrant/ssh build
-
-#------------------------------#
-# 4. demo
-#------------------------------#
-# launch one-node demo
-demo: demo-prepare
-	ssh meta "cd ~ && curl -fsSLO https://github.com/Vonng/pigsty/releases/download/${VERSION}/${SRC_PKG} -o ~/pigsty.tgz && tar -xf pigsty.tgz"
-	ssh meta 'cd ~/pigsty; ./bootstrap -y'
-	ssh meta 'cd ~/pigsty; ./configure --ip 10.10.10.10 --non-interactive -m demo'
-	ssh meta 'cd ~/pigsty; ./install.yml'
+tssh:               # add current terraform ssh config to your ~/.ssh/pigsty_config
+	terraform/ssh
 
 #------------------------------#
 # vagrant vm management
@@ -241,48 +294,6 @@ suspend:
 	cd vagrant && vagrant suspend
 resume:
 	cd vagrant && vagrant resume
-#------------------------------#
-# vagrant templates:
-v1:
-	cd vagrant && make v1
-v4:
-	cd vagrant && make v4
-v7:
-	cd vagrant && make v7
-v8:
-	cd vagrant && make v8
-v9:
-	cd vagrant && make v9
-vb:
-	cd vagrant && make vb
-vr:
-	cd vagrant && make vr
-vd:
-	cd vagrant && make vd
-vc:
-	cd vagrant && make vc
-vm:
-	cd vagrant && make vm
-vo:
-	cd vagrant && make vo
-vu:
-	cd vagrant && make vu
-vp: vp8  # use rocky 8 as default
-vp7:
-	cd vagrant && make vp7
-vp8:
-	cd vagrant && make vp8
-vp9:
-	cd vagrant && make vp9
-vp11:
-	cd vagrant && make vp11
-vp12:
-	cd vagrant && make vp12
-vp20:
-	cd vagrant && make vp20
-vp22:
-	cd vagrant && make vp22
-vnew: new ssh
 
 ###############################################################
 
@@ -301,15 +312,15 @@ vnew: new ssh
 #=============================================================#
 # meta cmdb bench
 ri:
-	pgbench -is10 postgres://dbuser_meta:DBUser.Meta@meta:5433/meta
+	pgbench -is10 postgres://dbuser_meta:DBUser.Meta@$(META):5433/meta
 rc:
-	psql -AXtw postgres://dbuser_meta:DBUser.Meta@meta:5433/meta -c 'DROP TABLE IF EXISTS pgbench_accounts, pgbench_branches, pgbench_history, pgbench_tellers;'
+	psql -AXtw postgres://dbuser_meta:DBUser.Meta@$(META):5433/meta -c 'DROP TABLE IF EXISTS pgbench_accounts, pgbench_branches, pgbench_history, pgbench_tellers;'
 rw:
-	while true; do pgbench -nv -P1 -c4 --rate=64 -T10 postgres://dbuser_meta:DBUser.Meta@meta:5433/meta; done
+	while true; do pgbench -nv -P1 -c4 --rate=64 -T10 postgres://dbuser_meta:DBUser.Meta@$(META):5433/meta; done
 ro:
-	while true; do pgbench -nv -P1 -c8 --rate=256 -S -T10 postgres://dbuser_meta:DBUser.Meta@meta:5434/meta; done
+	while true; do pgbench -nv -P1 -c8 --rate=256 -S -T10 postgres://dbuser_meta:DBUser.Meta@$(META):5434/meta; done
 rh:
-	ssh meta 'sudo -iu postgres /pg/bin/pg-heartbeat'
+	ssh $(META) 'sudo -iu postgres /pg/bin/pg-heartbeat'
 # pg-test cluster benchmark
 test-ri:
 	pgbench -is10  postgres://test:test@pg-test:5436/test
@@ -330,7 +341,7 @@ test-rh:
 #------------------------------#
 # show patroni status for pg-test cluster
 test-st:
-	ssh -t node-1 "sudo -iu postgres patronictl -c /pg/bin/patroni.yml list -W"
+	ssh -t node-1 "sudo -iu postgres patronictl -c /etc/patroni/patroni.yml list -W"
 # reboot node 1,2,3
 test-rb1:
 	ssh -t node-1 "sudo reboot"
@@ -369,41 +380,43 @@ du: dashboard-clean dashboard-init    # update grafana dashboards
 #------------------------------#
 # copy source & packages
 #------------------------------#
-# copy latest pro source code
+# copy latest source code
 copy: copy-src copy-pkg use-src use-pkg
 cc: release copy-src copy-pkg use-src use-pkg
 
 # copy pigsty source code
 copy-src:
-	scp "dist/${VERSION}/${SRC_PKG}" meta:~/pigsty.tgz
-copy-el7:
-	scp dist/${VERSION}/${EL7_PKG} meta:/tmp/pkg.tgz
+	scp "dist/${VERSION}/${SRC_PKG}" $(META):~/pigsty.tgz
+
+# copy offline packages (set OS=el8/el9/el10/d12/d13/u22/u24/u26)
+copy-pkg:
+	scp dist/${VERSION}/$(PKG)pigsty-pkg-${VERSION}.${OS}.${ARCH}.tgz $(META):/tmp/pkg.tgz
 copy-el8:
-	scp dist/${VERSION}/${EL8_PKG} meta:/tmp/pkg.tgz
+	scp dist/${VERSION}/$(PKG)${EL8_PKG} $(META):/tmp/pkg.tgz
 copy-el9:
-	scp dist/${VERSION}/${EL9_PKG} meta:/tmp/pkg.tgz
-copy-d11:
-	scp dist/${VERSION}/${D11_PKG} meta:/tmp/pkg.tgz
+	scp dist/${VERSION}/$(PKG)${EL9_PKG} $(META):/tmp/pkg.tgz
+copy-el10:
+	scp dist/${VERSION}/$(PKG)${EL10_PKG} $(META):/tmp/pkg.tgz
 copy-d12:
-	scp dist/${VERSION}/${D12_PKG} meta:/tmp/pkg.tgz
-copy-u20:
-	scp dist/${VERSION}/${U20_PKG} meta:/tmp/pkg.tgz
+	scp dist/${VERSION}/$(PKG)${D12_PKG} $(META):/tmp/pkg.tgz
+copy-d13:
+	scp dist/${VERSION}/$(PKG)${D13_PKG} $(META):/tmp/pkg.tgz
 copy-u22:
-	scp dist/${VERSION}/${U22_PKG} meta:/tmp/pkg.tgz
+	scp dist/${VERSION}/$(PKG)${U22_PKG} $(META):/tmp/pkg.tgz
+copy-u24:
+	scp dist/${VERSION}/$(PKG)${U24_PKG} $(META):/tmp/pkg.tgz
+copy-u26:
+	scp dist/${VERSION}/$(PKG)${U26_PKG} $(META):/tmp/pkg.tgz
 copy-app:
-	scp dist/${VERSION}/${APP_PKG} meta:~/app.tgz
-	ssh -t meta 'rm -rf ~/app; tar -xf app.tgz; rm -rf app.tgz'
-copy-docker:
-	scp -r dist/docker meta:/tmp/
-load-docker:
-	ssh meta 'cat /tmp/docker.tgz | gzip -d -c - | docker load'
+	scp dist/${VERSION}/${APP_PKG} $(META):~/app.tgz
+	ssh -t $(META) 'rm -rf ~/app; tar -xf app.tgz; rm -rf app.tgz'
 copy-all: copy-src copy-pkg
 
 # extract packages
 use-src:
-	ssh -t meta 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
+	ssh -t $(META) 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
 use-pkg:
-	ssh meta "sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www"
+	ssh $(META) "sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www"
 use-all: use-src use-pkg
 
 # load config into cmdb
@@ -412,13 +425,66 @@ cmdb:
 	bin/inventory_cmdb
 
 #------------------------------#
+# build env shortcuts
+#------------------------------#
+# copy src to build environment
+cso: copy-src-oss
+copy-src-oss:
+	scp "dist/${VERSION}/${SRC_PKG}" el9:~/pigsty.tgz
+	scp "dist/${VERSION}/${SRC_PKG}" d12:~/pigsty.tgz
+	scp "dist/${VERSION}/${SRC_PKG}" u24:~/pigsty.tgz
+	scp "dist/${VERSION}/${SRC_PKG}" u26:~/pigsty.tgz
+	ssh -t el9 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
+	ssh -t d12 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
+	ssh -t u24 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
+	ssh -t u26 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
+copy-src-pro: copy-src-oss
+	scp "dist/${VERSION}/${SRC_PKG}" el8:~/pigsty.tgz
+	scp "dist/${VERSION}/${SRC_PKG}" u22:~/pigsty.tgz
+	ssh -t el8 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
+	ssh -t u22 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
+csr: copy-src-rpm
+copy-src-rpm:
+	scp "dist/${VERSION}/${SRC_PKG}" el8:~/pigsty.tgz
+	scp "dist/${VERSION}/${SRC_PKG}" el9:~/pigsty.tgz
+	ssh -t el8 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
+	ssh -t el9 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
+	ssh -t el8 'cd ~/pigsty && ./configure -i 10.10.10.8'
+	ssh -t el9 'cd ~/pigsty && ./configure -i 10.10.10.9'
+csd: copy-src-deb
+copy-src-deb:
+	scp "dist/${VERSION}/${SRC_PKG}" d12:~/pigsty.tgz
+	scp "dist/${VERSION}/${SRC_PKG}" u22:~/pigsty.tgz
+	scp "dist/${VERSION}/${SRC_PKG}" u24:~/pigsty.tgz
+	scp "dist/${VERSION}/${SRC_PKG}" u26:~/pigsty.tgz
+	ssh -t  d12 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
+	ssh -t  u22 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
+	ssh -t  u24 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
+	ssh -t  u26 'rm -rf ~/pigsty; tar -xf pigsty.tgz; rm -rf pigsty.tgz'
+	ssh -t  d12 'cd ~/pigsty && ./configure -i 10.10.10.12'
+	ssh -t  u22 'cd ~/pigsty && ./configure -i 10.10.10.22'
+	ssh -t  u24 'cd ~/pigsty && ./configure -i 10.10.10.24'
+	ssh -t  u26 'cd ~/pigsty && ./configure -i 10.10.10.26'
+
+
+#------------------------------#
 # push / pull
 #------------------------------#
 push:
 	rsync -avz ./ sv:~/pigsty/ --delete --exclude-from 'vagrant/Vagrantfile'
 pull:
 	rsync -avz sv:~/pigsty/ ./ --exclude-from 'vagrant/Vagrantfile' --exclude-from 'vagrant/.vagrant'
-
+ss:
+	rsync -avz --exclude=temp --exclude=dist --exclude=vagrant --exclude=terraform --delete ./ ai:/data/pigsty/
+gsync:
+	rsync -avz --delete .git/ sv:/data/pgsty/pigsty/.git/
+gpull:
+	rsync -avz --delete sv:/data/pgsty/pigsty/.git/ .git/
+grestore:
+	git restore pigsty.yml
+	git restore vagrant/Vagrantfile
+gpush:
+	git push origin main
 ###############################################################
 
 
@@ -431,113 +497,233 @@ r: release
 release:
 	bin/release ${VERSION}
 
-rr: remote-release
-remote-release: release copy-src use-src
-	ssh meta "cd pigsty; make release"
-	scp meta:~/pigsty/dist/${VERSION}/${SRC_PKG} dist/${VERSION}/${SRC_PKG}
+u: upload-src
+upload-src:
+	cp -f dist/$(VERSION)/$(SRC_PKG) ~/pgsty/repo/src/
+	cd ~/pgsty/repo && make up-src
 
-# release offline packages with build environment
-rp: release-package
-release-package:
-	bin/release-pkg ${VERSION}
-release-oss:
-	bin/release-oss ${VERSION}
-# publish pigsty packages to https://get.pigsty.cc
-pb: publish
-publish:
-	bin/publish ${VERSION}
+rd: release-dba
+release-dba:
+	@mkdir -p dist/$(VERSION)
+	tar -czf dist/$(VERSION)/$(DBA_PKG) .claude CLAUDE.md
+	@echo "Created: dist/$(VERSION)/$(DBA_PKG)"
+
+gd: get-dba
+get-dba:
+	curl -fsSL "https://repo.pigsty.cc/dba/$(DBA_PKG)" | tar -xzf -
+	@echo "DBA package extracted to current directory"
+
+ud: upload-dba
+upload-dba:
+	cp -f dist/$(VERSION)/$(DBA_PKG) ~/pgsty/repo/dba/
+	cd ~/pgsty/repo && make up-dba
+	@echo "Uploaded: $(DBA_PKG)"
 
 
 ###############################################################
 #                     9. Environment                          #
 ###############################################################
-# validate offline packages with build environment
-check-all: check-src check-repo check-boot
-check-src:
-	scp dist/${VERSION}/${SRC_PKG} build-el7:~/pigsty.tgz ; ssh build-el7 "tar -xf pigsty.tgz";
-	scp dist/${VERSION}/${SRC_PKG} build-el8:~/pigsty.tgz ; ssh build-el8 "tar -xf pigsty.tgz";
-	scp dist/${VERSION}/${SRC_PKG} build-el9:~/pigsty.tgz ; ssh build-el9 "tar -xf pigsty.tgz";
-	scp dist/${VERSION}/${SRC_PKG} debian12:~/pigsty.tgz ; ssh debian12  "tar -xf pigsty.tgz";
-	scp dist/${VERSION}/${SRC_PKG} ubuntu22:~/pigsty.tgz ; ssh ubuntu22  "tar -xf pigsty.tgz";
-check-repo:
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.el7.x86_64.tgz build-el7:/tmp/pkg.tgz ; ssh build-el7 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.el8.x86_64.tgz build-el8:/tmp/pkg.tgz ; ssh build-el8 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.el9.x86_64.tgz build-el9:/tmp/pkg.tgz ; ssh build-el9 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.debian12.x86_64.tgz debian12:/tmp/pkg.tgz ; ssh debian12 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.ubuntu22.x86_64.tgz ubuntu22:/tmp/pkg.tgz ; ssh ubuntu22 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-check-boot:
-	ssh build-el7 "cd pigsty; ./bootstrap -n ; ./configure -m el7  -i 10.10.10.7 -n";
-	ssh build-el8 "cd pigsty; ./bootstrap -n ; ./configure -m el   -i 10.10.10.8 -n";
-	ssh build-el9 "cd pigsty; ./bootstrap -n ; ./configure -m el   -i 10.10.10.9 -n";
-	ssh debian12 "cd pigsty; ./bootstrap -n ; ./configure -m el   -i 10.10.10.12 -n";
-	ssh ubuntu22 "cd pigsty; ./bootstrap -n ; ./configure -m el   -i 10.10.10.22 -n";
 
-meta: del v1 new ssh copy-el8 use-pkg
-	cp files/pigsty/demo.yml pigsty.yml
-full: del v4 new ssh copy-el8 use-pkg
-	cp files/pigsty/demo.yml pigsty.yml
-el7: del v7 new ssh copy-el7 use-pkg
-	cp files/pigsty/test.yml pigsty.yml
-el8: del v8 new ssh copy-el8 use-pkg
-	cp files/pigsty/test.yml pigsty.yml
-el9: del v9 new ssh copy-el9 use-pkg
-	cp files/pigsty/test.yml pigsty.yml
-minio: del vm new ssh copy-el8 use-pkg
-	cp files/pigsty/citus.yml pigsty.yml
-oss: del vo new ssh
-	cp files/pigsty/oss.yml pigsty.yml
-ubuntu: del vu new ssh copy-u22 use-pkg
-	cp files/pigsty/ubuntu.yml pigsty.yml
-build: del vb new ssh
-	cp files/pigsty/build.yml pigsty.yml
-rpm: del vr new ssh
-	cp files/pigsty/rpm.yml pigsty.yml
-deb: del vd new ssh
-	cp files/pigsty/deb.yml pigsty.yml
-build-boot:
-	bin/build-boot
-check: del vc new ssh
-	cp files/pigsty/check.yml pigsty.yml
-checkb: del vc new ssh check-all
-	cp files/pigsty/check.yml pigsty.yml
-prod7: del vp7 new ssh
-	cp files/pigsty/prod.yml pigsty.yml
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.el7.x86_64.tgz meta-1:/tmp/pkg.tgz ; ssh meta-1 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.el7.x86_64.tgz meta-2:/tmp/pkg.tgz ; ssh meta-2 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-prod8: del vp8 new ssh
-	cp files/pigsty/prod.yml pigsty.yml
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.el8.x86_64.tgz meta-1:/tmp/pkg.tgz ; ssh meta-1 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.el8.x86_64.tgz meta-2:/tmp/pkg.tgz ; ssh meta-2 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-prod9: del vp9 new ssh
-	cp files/pigsty/prod.yml pigsty.yml
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.el9.x86_64.tgz meta-1:/tmp/pkg.tgz ; ssh meta-1 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.el9.x86_64.tgz meta-2:/tmp/pkg.tgz ; ssh meta-2 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-prod12: del vp12 new ssh
-	cp files/pigsty/prod-deb.yml pigsty.yml
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.debian12.x86_64.tgz meta-1:/tmp/pkg.tgz ; ssh meta-1 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.debian12.x86_64.tgz meta-2:/tmp/pkg.tgz ; ssh meta-2 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-prod22: del vp22 new ssh
-	cp files/pigsty/prod-deb.yml pigsty.yml
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.ubuntu22.x86_64.tgz meta-1:/tmp/pkg.tgz ; ssh meta-1 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
-	scp dist/${VERSION}/pigsty-pkg-${VERSION}.ubuntu22.x86_64.tgz meta-2:/tmp/pkg.tgz ; ssh meta-2 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
+#------------------------------#
+#          Terraform           #
+#------------------------------#
+tu: # terraform up
+	cd terraform && make u
+	cd terraform && make ssh
+td: # terraform destroy
+	cd terraform && make d
+ts: # terraform ssh
+	cd terraform && make ssh
+to: # terraform output
+	cd terraform && make out
 
+#------------------------------#
+#     Change Configuration     #
+#------------------------------#
+cmeta:
+	./configure -s -c meta
+cdual:
+	./configure -s -c ha/dual
+ctrio:
+	./configure -s -c ha/trio
+cfull:
+	./configure -s -c ha/full
+csimu:
+	./configure -s -c ha/simu
+coss:
+	cp conf/build/oss.yml pigsty.yml
+cpro:
+	cp conf/build/pro.yml pigsty.yml
+
+#------------------------------#
+#     Building Environment     #
+#------------------------------#
+oss: coss del vo new ssh copy-src-oss
+pro: cpro del vp new ssh
+all: del va new ssh
+vo: # oss building environment
+	vagrant/config oss
+vp: # pro building environment
+	vagrant/config pro
+vr: # rpm building environment
+	vagrant/config rpm
+vd: # deb building environment
+	vagrant/config deb
+va: # all building environment
+	vagrant/config all
+boot-pkg:
+	bin/boot $(VERSION)
+
+#------------------------------#
+# meta, single node, the devbox
+#------------------------------#
+# simple 1-node devbox for quick setup, demonstration, and development
+
+meta: meta9
+meta8:  cmeta del vmeta8  up ssh #copy-el8 use-pkg
+meta9:  cmeta del vmeta9  up ssh #copy-el9 use-pkg
+meta10: cmeta del vmeta10 up ssh #copy-el10 use-pkg
+meta12: cmeta del vmeta12 up ssh #copy-d12 use-pkg
+meta13: cmeta del vmeta13 up ssh #copy-d13 use-pkg
+meta22: cmeta del vmeta22 up ssh #copy-u22 use-pkg
+meta24: cmeta del vmeta24 up ssh #use-pkg
+meta26: cmeta del vmeta26 up ssh #copy-u26 use-pkg
+
+vm: vmeta
+vmeta:
+	vagrant/config meta el9
+vmeta8:
+	vagrant/config meta el8
+vmeta9:
+	vagrant/config meta el9
+vmeta10:
+	vagrant/config meta el10
+vmeta12:
+	vagrant/config meta d12
+vmeta13:
+	vagrant/config meta d13
+vmeta22:
+	vagrant/config meta u22
+vmeta24:
+	vagrant/config meta u24
+vmeta26:
+	vagrant/config meta u26
+
+#------------------------------#
+# full, four nodes, the sandbox
+#------------------------------#
+# full-featured 4-node sandbox for HA-testing & tutorial & practices
+
+full:   full9
+full8:  cfull del vfull8  up ssh #copy-el8 use-pkg
+full9:  cfull del vfull9  up ssh #copy-el9 use-pkg
+full10: cfull del vfull10 up ssh #copy-el10 use-pkg
+full12: cfull del vfull12 up ssh #copy-d12 use-pkg
+full13: cfull del vfull13 up ssh #copy-d13 use-pkg
+full22: cfull del vfull22 up ssh #copy-u22 use-pkg
+full24: cfull del vfull24 up ssh #copy-u24 use-pkg
+full26: cfull del vfull26 up ssh #copy-u26 use-pkg
+
+vf: vfull
+vfull:
+	vagrant/config full el9
+vfull8:
+	vagrant/config full el8
+vfull9:
+	vagrant/config full el9
+vfull10:
+	vagrant/config full el10
+vfull12:
+	vagrant/config full d12
+vfull13:
+	vagrant/config full d13
+vfull22:
+	vagrant/config full u22
+vfull24:
+	vagrant/config full u24
+vfull26:
+	vagrant/config full u26
+
+#------------------------------#
+# simu, 20 nodes, the simubox
+#------------------------------#
+# complex 20-node simubox for production simulation & complete testing
+simu-conf:
+	./configure -s -c ha/simu
+vsimu:
+	vagrant/config simu el9
+vsimu8:
+	vagrant/config simu el8
+vsimu9:
+	vagrant/config simu el9
+vsimu10:
+	vagrant/config simu el10
+vsimu12:
+	vagrant/config simu d12
+vsimu13:
+	vagrant/config simu d13
+vsimu22:
+	vagrant/config simu u22
+vsimu24:
+	vagrant/config simu u24
+vsimu26:
+	vagrant/config simu u26
+
+vs: simu
+simu: simu9
+simu8: csimu del vsimu8 new ssh
+	scp dist/${VERSION}/$(PKG)pigsty-pkg-${VERSION}.el8.${ARCH}.tgz 10.10.10.10:/tmp/pkg.tgz ; ssh 10.10.10.10 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
+simu9: csimu del vsimu9 new ssh
+	scp dist/${VERSION}/$(PKG)pigsty-pkg-${VERSION}.el9.${ARCH}.tgz 10.10.10.10:/tmp/pkg.tgz ; ssh 10.10.10.10 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
+simu10: csimu del vsimu10 new ssh
+	scp dist/${VERSION}/$(PKG)pigsty-pkg-${VERSION}.el10.${ARCH}.tgz 10.10.10.10:/tmp/pkg.tgz ; ssh 10.10.10.10 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
+simu12: csimu del vsimu12 new ssh
+	scp dist/${VERSION}/$(PKG)pigsty-pkg-${VERSION}.d12.${ARCH}.tgz 10.10.10.10:/tmp/pkg.tgz ; ssh 10.10.10.10 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
+simu13: csimu del vsimu13 new ssh
+	scp dist/${VERSION}/$(PKG)pigsty-pkg-${VERSION}.d13.${ARCH}.tgz 10.10.10.10:/tmp/pkg.tgz ; ssh 10.10.10.10 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
+simu22: csimu del vsimu22 new ssh
+	scp dist/${VERSION}/$(PKG)pigsty-pkg-${VERSION}.u22.${ARCH}.tgz 10.10.10.10:/tmp/pkg.tgz ; ssh 10.10.10.10 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
+simu24: csimu del vsimu24 new ssh
+	scp dist/${VERSION}/$(PKG)pigsty-pkg-${VERSION}.u24.${ARCH}.tgz 10.10.10.10:/tmp/pkg.tgz ; ssh 10.10.10.10 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
+simu26: csimu del vsimu26 new ssh
+	scp dist/${VERSION}/$(PKG)pigsty-pkg-${VERSION}.u26.${ARCH}.tgz 10.10.10.10:/tmp/pkg.tgz ; ssh 10.10.10.10 'sudo mkdir -p /www; sudo tar -xf /tmp/pkg.tgz -C /www'
+rs:
+	rsync -avz --exclude=vagrant ./ ai:~/pigsty/
 ###############################################################
+
 
 
 
 ###############################################################
 #                        Inventory                            #
 ###############################################################
-.PHONY: default tip link doc all bootstrap config install \
-        src pkg \
-        c \
-        infra pgsql repo repo-upstream repo-build prometheus grafana loki docker \
-        deps dns start ssh sshb demo \
-        up dw del new clean up-test dw-test del-test new-test clean \
-        st status suspend resume v1 v4 v7 v8 v9 vb vr vd vm vo vc vu vp vp7 vp9 vnew \
-        ri rc rw ro rh rhc test-ri test-rw test-ro test-rw2 test-ro2 test-rc test-st test-rb1 test-rb2 test-rb3 \
+.PHONY: default tip link doc boot bootstrap conf configure deploy \
+        src \
+        c v validate \
+        infra repo repo-upstream repo-check repo-build repo-add repo-clean \
+        node-repo node-upstream node-pkg redeploy \
+        grafana vv vlogs vector nginx cert claude cc docker app \
+        pgsql-add pgsql-rm pgsql-ext \
+        deps dns start ssh tssh \
+        up dw del nuke new clean \
+        up-test dw-test del-test new-test \
+        st status suspend resume \
+        ri rc rw ro rh test-ri test-rc test-rw test-ro test-rw2 test-ro2 test-rh test-st test-rb1 test-rb2 test-rb3 \
         di dd dc du dashboard-init dashboard-dump dashboard-clean \
-        copy copy-src copy-pkg copy-el7 copy-el8 copy-el9 copy-u22 copy-app copy-docker load-docker copy-all use-src use-pkg use-all cmdb \
-        r release rr remote-release rp release-pkg release-oss release-el7 release-el8 release-el9 check-all check-src check-repo check-boot pp package pb publish \
-        meta full el7 el8 el9 check minio oss ubuntu prod7 prod8 prod9 prod12 prod22 build rpm deb
+        copy cc copy-src copy-pkg copy-el8 copy-el9 copy-el10 copy-d12 copy-d13 copy-u22 copy-u24 copy-u26 copy-app copy-all \
+        use-src use-pkg use-all cmdb \
+        cso copy-src-oss copy-src-pro csr copy-src-rpm csd copy-src-deb \
+        push pull ss gsync gpull grestore gpush \
+        r release u upload-src \
+        tu td ts to \
+        cmeta cdual ctrio cfull csimu coss cpro \
+        oss pro all vo vp vr vd va boot-pkg \
+        meta meta8 meta9 meta10 meta12 meta13 meta22 meta24 meta26 \
+        vm vmeta vmeta8 vmeta9 vmeta10 vmeta12 vmeta13 vmeta22 vmeta24 vmeta26 \
+        full full8 full9 full10 full12 full13 full22 full24 full26 \
+        vf vfull vfull8 vfull9 vfull10 vfull12 vfull13 vfull22 vfull24 vfull26 \
+        simu-conf vsimu vsimu8 vsimu9 vsimu10 vsimu12 vsimu13 vsimu22 vsimu24 vsimu26 \
+        vs simu simu8 simu9 simu10 simu12 simu13 simu22 simu24 simu26 rs \
+        rd release-dba gd get-dba ud upload-dba
+
 ###############################################################

@@ -16,7 +16,8 @@
       - redis_cluster is defined and redis_cluster != ''
       - redis_node is defined
       - redis_instances is defined and redis_instances | type_debug == "dict"
-    fail_msg: variable `redis_cluster|redis_instances` are required for redis deployment
+      - redis_fs_main not in ['/data', '/data/']
+    fail_msg: "variable `redis_cluster|redis_instances` are required, and `redis_fs_main=/data` is no longer allowed for deployment (use `/data/redis`)"
 
 
 #--------------------------------------------------------------#
@@ -40,7 +41,7 @@
 #--------------------------------------------------------------#
 - include_tasks: instance.yml
   when: redis_port is not defined or (redis_port is defined and item.key|int == redis_port|int)
-  tags: [ redis_instance, redis_check, redis_clean, redis_config, redis_launch, redis_reload ]
+  tags: [ redis_instance, redis_config, redis_launch ]
   vars:
     port: "{{ item.key }}"
     conf: "{{ item.value|default({}) }}"
@@ -48,16 +49,18 @@
 
 
 #--------------------------------------------------------------#
-# Register                                      [redis_register]
+# Register                         [add_metrics][redis_register]
 #--------------------------------------------------------------#
-- name: register redis exporter to prometheus
-  tags: [ redis_register, register_prometheus ]
+- name: register redis exporter to victoria
+  tags: [ redis_register, register, add_metrics ]
   delegate_to: '{{ item }}'
-  with_items: '{{ groups["infra"] }}'
-  become: yes
+  loop: '{{ groups["infra"]|default([]) }}'
+  become: true
   copy:
-    dest: "{{ prometheus_sd_dir }}/redis/{{ redis_cluster }}-{{ redis_node }}.yml"
-    owner: prometheus
+    dest: "/infra/targets/redis/{{ redis_cluster }}-{{ redis_node }}.yml"
+    owner: victoria
+    group: infra
+    mode: '0640'
     content: |
       # {{ redis_cluster }}-{{ redis_node }} @ {{ inventory_hostname }}
       
@@ -66,6 +69,20 @@
         targets: [ redis://{{ inventory_hostname }}:{{ port }} ]
       
       {% endfor %}
+
+
+#--------------------------------------------------------------#
+# Register Redis Logs                 [add_logs][redis_register]
+#--------------------------------------------------------------#
+- name: register redis logs to vector
+  tags: [ redis_register, register, add_logs ]
+  when: vector_enabled|default(true)|bool and not redis_port is defined
+  ignore_errors: true
+  block:
+    - name: render redis vector logging config
+      template: src=redis.yaml dest=/etc/vector/redis.yaml mode=0600
+    - name: reload vector to consume redis log
+      systemd: name=vector state=reloaded enabled=yes daemon_reload=yes
 
 
 #--------------------------------------------------------------#

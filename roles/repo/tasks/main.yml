@@ -11,7 +11,7 @@
 #
 # Local repo url: {{ repo_endpoint }}/{{ repo_name }}/
 #==============================================================#
-# you can invoke repo tasks with infra.yml or install.yml
+# you can invoke repo tasks with infra.yml or deploy.yml
 #
 # infra.yml -t repo_url_pkg   # redownload weburl packages
 # infra.yml -t repo_boot_pkg  # install bootstrap packages
@@ -28,43 +28,13 @@
 # infra.yml -t repo_build   -e repo_url_packages=[]    # build & skip url download
 # infra.yml -t repo_build   -e repo_packages=[]        # build & skip rpm download
 # infra.yml -t repo_build   -e repo_packages=[] -e repo_url_packages=[]  # skip download
-# infra.yml -t repo_url_pkg -e repo_url_packages=[https://github.com/dalibo/pev2/releases/download/v1.8.0/index.html]
 # infra.yml -t repo_pkg     -e repo_packages=[xxxx]
 
-#--------------------------------------------------------------#
-# 0. Create repo dir?                                 [repo_dir]
-#--------------------------------------------------------------#
-- name: setup repo dir and file
-  tags: repo_dir
-  block:
-
-    # create repo directory
-    - name: create local repo dir
-      tags: repo_dir
-      file: path={{ repo_home }}/{{ repo_name }} state=directory mode=0755
-
-    - name: render repo definition file
-      tags: repo_file
-      when: os_package == 'rpm'
-      copy:
-        dest: "{{ repo_home }}/{{ repo_name }}.repo"
-        mode: 0755
-        content: |
-          [{{ repo_name }}]
-          name=Pigsty Local Yum Repo {{ repo_name }}
-          baseurl={{ repo_endpoint | replace('${admin_ip}', admin_ip ) }}/{{ repo_name }}
-          skip_if_unavailable = 1
-          enabled = 1
-          priority = 1
-          gpgcheck = 0
-          {% if os_version|int >= 8 %}
-          module_hotfixes=1
-          {% endif %}
 
 #--------------------------------------------------------------#
 # 1. Check whether repo exists?                     [repo_check]
 #--------------------------------------------------------------#
-# check flag file /www/pigsty/repo_complete existence
+# check flag file {{ repo_home }}/{{ repo_name }}/repo_complete existence
 - name: check local repo exists
   tags: repo_check
   block:
@@ -120,12 +90,13 @@
     {% endif %}
   args: { executable: /bin/bash }
 
+
 #--------------------------------------------------------------#
 # 3. Build repo (IF REPO NOT EXISTS)                [repo_build]
 #--------------------------------------------------------------#
 # if local repo cache not exists, download them and use it, done
 - import_tasks: build.yml
-  when: repo_enabled|bool and not repo_exists|bool
+  when: (repo_enabled|bool and not repo_exists|bool) or (repo_build|default(false)|bool)
   tags: repo_build
   ignore_errors: true
 

@@ -1,76 +1,190 @@
-# Minio
+# Role: minio
 
-> [Min.IO](https://min.io/docs/minio/linux/reference/minio-mc/mc-mb.html): S3-Compatible Open-Source Multi-Cloud Object Storage
+> Deploy MinIO S3-Compatible Object Storage
+
+| **Module**        | [MINIO](https://pigsty.io/docs/minio)                  |
+|-------------------|--------------------------------------------------------|
+| **Docs**          | https://pigsty.io/docs/minio/                          |
+| **Related Roles** | [`minio_remove`](../minio_remove), [`ca`](../ca)       |
+
+
+## Overview
+
+The `minio` role deploys **MinIO** for S3-compatible object storage:
+
+- Calculate cluster topology from inventory
+- Install MinIO server and client
+- Configure TLS certificates
+- Create data directories
+- Launch MinIO service
+- Register to monitoring
+- Provision buckets and users
+
+MinIO is used for pgBackRest remote backup storage with S3 protocol.
 
 
 ## Playbooks
 
-There's a built-in playbook: `minio.yml` for installing minio cluster
+| Playbook                             | Description           |
+|--------------------------------------|-----------------------|
+| [`minio.yml`](../../minio.yml)       | Deploy MinIO cluster  |
+| [`minio-rm.yml`](../../minio-rm.yml) | Remove MinIO cluster  |
 
-```bash
-./minio.yml    # install minio cluster on group 'minio'
+
+## File Structure
+
 ```
-
-- minio-id        : generate minio identity
-- minio_os_user   : create os user minio
-- minio_install   : install minio/mcli rpm
-- minio_clean     : remove minio data (not default)
-- minio_dir       : create minio directories
-- minio_config    : generate minio config
-    - minio_conf    : minio main config
-    - minio_cert    : minio ssl cert
-    - minio_dns     : write minio dns records
-- minio_launch    : launch minio service
-- minio_register  : register minio to prometheus
-- minio_provision : create minio aliases/buckets/users
--   - minio_alias   : create minio client alias
--   - minio_bucket  : create minio buckets
--   - minio_user    : create minio biz users
-
-
-
-## Deployment
-
-Run on admin node with admin user
-
-### Alias
-
-```bash
-mcli alias ls  # list minio alias (there's a sss by default)
-mcli alias set sss https://sss.pigsty:9000 minioadmin minioadmin
-mcli alias set pgbackrest https://sss.pigsty:9000 pgbackrest S3User.Backup
+roles/minio/
+├── defaults/
+│   └── main.yml              # Default variables
+├── handlers/
+│   └── main.yml              # Handler definitions
+├── meta/
+│   └── main.yml              # Role dependencies
+├── tasks/
+│   ├── main.yml              # Entry point
+│   ├── install.yml           # [minio_install] Installation
+│   ├── config.yml            # [minio_config] Configuration
+│   └── provision.yml         # [minio_provision] Bucket/user setup
+└── templates/
+    ├── minio.env             # Environment config
+    ├── minio.svc             # Systemd service
+    └── policy.json           # Bucket policy template
 ```
 
 
-### Admin
+## Tags
 
-```bash
-mcli admin user list sss     # list all users on sss
-set +o history # hide password in history and create minio user
-mcli admin user add sss dba S3User.DBA
-mcli admin user add sss pgbackrest S3User.Backup
-set -o history 
+### Tag Hierarchy
+
+```
+minio (full role)
+│
+├── minio-id                   # Validate identity parameters
+│
+├── minio_install              # Install MinIO
+│   ├── minio_os_user          # Create minio OS user
+│   ├── minio_pkg              # Install minio/mcli packages
+│   └── minio_dir              # Create data directories
+│
+├── minio_config               # Configure MinIO
+│   ├── minio_conf             # Generate config files
+│   ├── minio_cert             # TLS certificates
+│   └── minio_dns              # DNS registration
+│
+├── minio_launch               # Start MinIO service
+│
+├── minio_register             # Register to monitoring
+│   └── add_metrics            # Add Victoria targets
+│
+└── minio_provision            # Provision resources
+    ├── minio_alias            # Configure mcli alias
+    ├── minio_bucket           # Create buckets
+    └── minio_user             # Create users/policies
 ```
 
-```bash
-# attach policy to users
-mcli admin policy attach sss readwrite    --user=pgbackrest
-mcli admin policy attach sss consoleAdmin --user=dba
+
+## Key Variables
+
+### Identity (Required)
+
+| Variable       | Level    | Description              |
+|----------------|----------|--------------------------|
+| `minio_cluster`| CLUSTER  | MinIO cluster name       |
+| `minio_seq`    | INSTANCE | Instance sequence number |
+
+### Network
+
+| Variable          | Default           | Description              |
+|-------------------|-------------------|--------------------------|
+| `minio_port`      | `9000`            | MinIO API port           |
+| `minio_admin_port`| `9001`            | MinIO console port       |
+| `minio_domain`    | `sss.pigsty`      | External domain name     |
+
+### Storage
+
+| Variable      | Default        | Description                    |
+|---------------|----------------|--------------------------------|
+| `minio_data`  | `/data/minio`  | Data directory (supports `{x...y}` for multiple drives) |
+| `minio_volumes`| (auto)        | Volume specification           |
+
+### Security
+
+| Variable          | Default         | Description              |
+|-------------------|-----------------|--------------------------|
+| `minio_https`     | `true`          | Enable HTTPS             |
+| `minio_access_key`| `minioadmin`    | Root access key          |
+| `minio_secret_key`| `S3User.MinIO`  | Root secret key          |
+
+### Provisioning
+
+| Variable           | Default | Description              |
+|--------------------|---------|--------------------------|
+| `minio_provision`  | `true`  | Run provisioning tasks   |
+| `minio_alias`      | `sss`   | mcli alias name          |
+| `minio_buckets`    | `[...]` | Buckets to create        |
+| `minio_users`      | `[...]` | Users to create          |
+
+
+## Cluster Topology
+
+MinIO supports single-node and multi-node distributed modes:
+
+### Single Node
+
+```yaml
+minio:
+  hosts:
+    10.10.10.10: { minio_seq: 1 }
+  vars:
+    minio_cluster: minio
+```
+
+### Multi-Node Distributed
+
+```yaml
+minio:
+  hosts:
+    10.10.10.11: { minio_seq: 1 }
+    10.10.10.12: { minio_seq: 2 }
+    10.10.10.13: { minio_seq: 3 }
+    10.10.10.14: { minio_seq: 4 }
+  vars:
+    minio_cluster: minio
+    minio_data: '/data{1...4}/minio'  # Multiple drives
 ```
 
 
-### Bucket
+## Default Provisioning
 
-```bash
-mcli ls sss/          # list buckets of alias 'sss'
-mcli mb --ignore-existing sss/hello  # create a bucket named 'hello'
-mcli rb --force sss/hello            # remove bucket 'hello' with force
+Default buckets and users for pgBackRest:
+
+```yaml
+minio_buckets:
+  - { name: pgsql }
+  - { name: meta, versioning: true }
+  - { name: data }
+
+minio_users:
+  - { access_key: pgbackrest, secret_key: S3User.Backup, policy: pgsql }
+  - { access_key: s3user_meta, secret_key: S3User.Meta, policy: meta }
+  - { access_key: s3user_data, secret_key: S3User.Data, policy: data }
 ```
 
 
-### CRUD
+## TLS Configuration
 
-```bash
-mcli cp -r /www/pigsty/pev.html sss/infra/repo/            # upload files to bucket 'infra' with prefix 'repo'
-mcli cp sss/infra/repo/pg_exporter-0.5.0.x86_64.rpm /tmp/  # download file from minio to local
-```
+MinIO uses TLS certificates signed by Pigsty CA:
+
+- **CA**: `files/pki/ca/ca.crt`
+- **Server Cert**: `/home/minio/.minio/certs/public.crt`
+- **Server Key**: `/home/minio/.minio/certs/private.key`
+- **CA on Server**: `/home/minio/.minio/certs/CAs/ca.crt`
+
+
+## See Also
+
+- [`minio_remove`](../minio_remove): Remove MinIO deployment
+- [`ca`](../ca): Certificate Authority
+- [`pg_pitr`](../pg_pitr): pgBackRest (uses MinIO for S3 backups)
+- [MinIO Guide](https://pigsty.io/docs/minio/): Configuration documentation

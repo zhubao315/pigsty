@@ -1,3 +1,103 @@
+#==============================================================#
+# File      :   aliyun.tf
+# Desc      :   1-node pigsty meta for Aliyun (all distros, amd64/arm64)
+# Ctime     :   2020-05-12
+# Mtime     :   2026-04-30
+# Path      :   terraform/spec/aliyun.tf
+# Docs      :   https://pigsty.io/docs/deploy/terraform
+# License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
+#==============================================================#
+
+
+#===========================================================#
+# Architecture, Instance Type, OS Images
+#===========================================================#
+variable "architecture" {
+  description = "The architecture type (amd64 or arm64), choose one from them"
+  type        = string
+  default     = "amd64"    # comment this to use arm64
+  #default     = "arm64"   # uncomment this to use arm64
+}
+
+variable "distro" {
+  description = "The distro code (el8,el9,u22,u24,d12,d13)"
+  type        = string
+  default     = "el10"     # el7/el8/el9/el10/d11/d12/d13/u20/u22/an8
+}
+
+variable "region" {
+  description = "Aliyun region (e.g., cn-shanghai)"
+  type        = string
+  default     = "cn-shanghai"
+}
+
+variable "zone" {
+  description = "Aliyun availability zone for VSwitch (e.g., cn-shanghai-l)"
+  type        = string
+  default     = "cn-shanghai-l"
+}
+
+locals {
+  bandwidth = 100                       # internet bandwidth in Mbps (100Mbps)
+  disk_size = 40                        # system disk size in GB (40GB)
+  spot_policy = "SpotWithPriceLimit"    # NoSpot, SpotWithPriceLimit, SpotAsPriceGo
+  spot_price_limit = 5                  # only valid when spot_policy is SpotWithPriceLimit
+  instance_type_map = {
+    amd64 = "ecs.c9i.large"
+    arm64 = "ecs.c8y.large"
+  }
+  image_regex_map = {
+    amd64 = {
+      el7   = "^centos_7_9_x64"
+      el8   = "^rockylinux_8_10_x64"
+      el9   = "^rockylinux_9_7_x64"
+      el10  = "^rockylinux_10_1_x64"
+      d11   = "^debian_11_11_x64"
+      d12   = "^debian_12_13_x64"
+      d13   = "^debian_13_4_x64"
+      u20   = "^ubuntu_20_04_x64"
+      u22   = "^ubuntu_22_04_x64_20G"
+      u24   = "^ubuntu_24_04_x64_20G"
+      an8   = "^anolisos_8_9_x64"
+      al3   = "^aliyun_3_0_x64"
+    }
+    arm64 = {
+      el8   = "^rockylinux_8_10_arm64"
+      el9   = "^rockylinux_9_7_arm64"
+      el10   = "^rockylinux_10_1_arm64"
+      d12   = "^debian_12_13_arm64"
+      d13   = "^debian_13_4_arm64"
+      u22   = "^ubuntu_22_04_arm64_20G"
+      u24   = "^ubuntu_24_04_arm64_20G"
+    }
+  }
+  selected_images = local.image_regex_map[var.architecture]
+  selected_instype = local.instance_type_map[var.architecture]
+}
+
+#===========================================================#
+# Terraform Provider
+#===========================================================#
+terraform {
+  required_version = ">= 1.0"
+  required_providers {
+    alicloud = {
+      source  = "aliyun/alicloud"
+      version = "~> 1.250.0"
+    }
+  }
+}
+
+data "alicloud_images" "pigsty_img" {
+  owners      = "system"
+  name_regex  = local.selected_images[var.distro]
+  most_recent = true
+}
+
+#===========================================================#
+# Credentials
+#===========================================================#
 # add your credentials here or pass them via env
 # export ALICLOUD_ACCESS_KEY="????????????????????"
 # export ALICLOUD_SECRET_KEY="????????????????????"
@@ -5,11 +105,16 @@
 provider "alicloud" {
   # access_key = "????????????????????"
   # secret_key = "????????????????????"
+  region = var.region
 }
 
+
+#===========================================================#
+# VPC, SWITCH, SECURITY GROUP
+#===========================================================#
 # use 10.10.10.0/24 cidr block as demo network
 resource "alicloud_vpc" "vpc" {
-  vpc_name   = "pigsty-demo-network"
+  vpc_name   = "pigsty-net"
   cidr_block = "10.10.10.0/24"
 }
 
@@ -17,12 +122,12 @@ resource "alicloud_vpc" "vpc" {
 resource "alicloud_vswitch" "vsw" {
   vpc_id     = "${alicloud_vpc.vpc.id}"
   cidr_block = "10.10.10.0/24"
-  zone_id    = "cn-beijing-i"
+  zone_id    = var.zone
 }
 
 # add default security group and allow all tcp traffic
 resource "alicloud_security_group" "default" {
-  name   = "default"
+  security_group_name = "default"
   vpc_id = "${alicloud_vpc.vpc.id}"
 }
 resource "alicloud_security_group_rule" "allow_all_tcp" {
@@ -36,54 +141,29 @@ resource "alicloud_security_group_rule" "allow_all_tcp" {
   cidr_ip           = "0.0.0.0/0"
 }
 
-# pg-meta: 1c2G x1
-# pg-test: 1c1G x3
-
-# Available IMAGES: https://help.aliyun.com/zh/ecs/user-guide/release-notes-for-2023
-# CentOS 7.9     :  centos_7_9_x64_20G_alibase_20231220.vhd
-# Rocky 8.9      :  rockylinux_8_9_x64_20G_alibase_20231221.vhd
-# Rocky 9.3      :  rockylinux_9_3_x64_20G_alibase_20231221.vhd
-# Ubuntu 20.04.3 :  ubuntu_20_04_x64_20G_alibase_20231221.vhd
-# Ubuntu 22.04.6 :  ubuntu_22_04_x64_20G_alibase_20231221.vhd
-# Debian 11.8    :  debian_11_8_x64_20G_alibase_20231220.vhd
-# Debian 12.4    :  debian_12_4_x64_20G_alibase_20231220.vhd
-# Anolis 8.8     :  anolisos_8_8_x64_20G_rhck_alibase_20230804.vhd
-
-data "alicloud_images" "images_ds" {
-  owners     = "system"
-  name_regex = "^rockylinux_8_9_x64"    # use rocky 8.9 by default
-  #name_regex = "^rockylinux_9_3_x64"    # use rocky 9.3 by default
-  #name_regex = "^ubuntu_22_04_x64"      # use ubuntu 22.04 by default
-}
-# ${data.alicloud_images.images_ds.images.0.id}
-
-
-# https://registry.terraform.io/providers/aliyun/alicloud/latest/docs/resources/instance
-resource "alicloud_instance" "pg-meta-1" {
-  instance_name              = "pg-meta-1"
-  host_name                  = "pg-meta-1"
-  instance_type              = "ecs.n1.small"
-  vswitch_id                 = "${alicloud_vswitch.vsw.id}"
-  security_groups            = ["${alicloud_security_group.default.id}"]
-  image_id                   = "${data.alicloud_images.images_ds.images.0.id}"
-  password                   = "PigstyDemo4"
-  private_ip                 = "10.10.10.10"
-  internet_max_bandwidth_out = 40 # 40Mbps , alloc a public IP
+#===========================================================#
+# The meta node: pg-meta instance
+#===========================================================#
+resource "alicloud_instance" "pg-meta" {
+  instance_name                 = "pg-meta"
+  host_name                     = "pg-meta"
+  private_ip                    = "10.10.10.10"
+  instance_type                 = local.selected_instype
+  image_id                      = "${data.alicloud_images.pigsty_img.images.0.id}"
+  vswitch_id                    = "${alicloud_vswitch.vsw.id}"
+  security_groups               = ["${alicloud_security_group.default.id}"]
+  password                      = "PigstyDemo4"
+  instance_charge_type          = "PostPaid"
+  internet_charge_type          = "PayByTraffic"
+  spot_strategy                 = local.spot_policy
+  spot_price_limit              = local.spot_price_limit
+  internet_max_bandwidth_out    = local.bandwidth
+  system_disk_size              = local.disk_size
+  system_disk_category          = "cloud_essd"
+  system_disk_performance_level = "PL1"
 }
 
-resource "alicloud_instance" "pg-test-groups" {
-  for_each = toset(["1", "2", "3"])
-
-  instance_name   = "pg-test-${each.key}"
-  host_name       = "pg-test-${each.key}"
-  private_ip      = "10.10.10.1${each.key}"
-  instance_type   = "ecs.n1.tiny"
-  vswitch_id      = "${alicloud_vswitch.vsw.id}"
-  security_groups = ["${alicloud_security_group.default.id}"]
-  image_id        = "${data.alicloud_images.images_ds.images.0.id}"
-  password        = "PigstyDemo4"
-}
-
-output "admin_ip" {
-  value = "${alicloud_instance.pg-meta-1.public_ip}"
+# print the meta IP address after provisioning
+output "meta_ip" {
+  value = "${alicloud_instance.pg-meta.public_ip}"
 }

@@ -4,10 +4,11 @@
 # File      :   redis.yml
 # Desc      :   init redis cluster / node / instance
 # Ctime     :   2020-11-22
-# Mtime     :   2023-09-15
+# Mtime     :   2025-12-31
 # Path      :   redis.yml
-# Author    :   Ruohang Feng (rh@vonng.com)
-# License   :   AGPLv3
+# Docs      :   https://pigsty.io/docs/redis/playbook
+# License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 #==============================================================#
 
 
@@ -42,16 +43,16 @@
 # redis_node        : init redis node
 #   - redis_install : install redis & redis_exporter
 #   - redis_user    : create os user redis
-#   - redis_dir     # redis redis fhs
+#   - redis_dir     : redis fhs directories
 # redis_exporter    : config and launch redis_exporter
 #   - redis_exporter_config  : generate redis_exporter config
 #   - redis_exporter_launch  : launch redis_exporter
 # redis_instance    : config and launch redis cluster/node/instance
-#   - redis_check   : check redis instance existence
-#   - redis_clean   : purge existing redis instance
 #   - redis_config  : generate redis instance config
 #   - redis_launch  : launch redis instance
-# redis_register    : register redis to prometheus
+# redis_register    : register redis metrics & logs
+#   - add_metrics   : register redis metrics to victoria
+#   - add_logs      : register redis logs to vector
 # redis_ha          : setup redis sentinel
 # redis_join        : join redis cluster
 #--------------------------------------------------------------#
@@ -65,7 +66,9 @@
   become: true
   gather_facts: no
   tags: redis
-  roles: [{ role: node_id },  { role: redis }]
+  roles:
+    - { role: node_id, when: redis_cluster is defined }
+    - { role: redis,   when: redis_cluster is defined }
 
 
 #--------------------------------------------------------------#
@@ -116,7 +119,7 @@
               #!/bin/bash
               {% for i in redis_meta %}
               {% for port, _ in i.redis_instances.items() %}
-              cat /tmp/{{ redis_cluster }}.monitor | redis-cli -h {{ i.inventory_hostname }} -p {{ port }} -a {{ i.redis_password|default('') }}
+              cat /tmp/{{ redis_cluster }}.monitor | redis-cli -h {{ i.inventory_hostname }} -p {{ port }} {% if i.redis_password is defined and i.redis_password != '' %}-a {{ i.redis_password }}{% endif %}
               {% endfor %}
               {% endfor %}
           vars: { cluster_query: "[@.*][0][?redis_cluster=='{{ redis_cluster }}']" }

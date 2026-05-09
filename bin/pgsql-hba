@@ -4,11 +4,11 @@ set -uo pipefail
 # File      :   pgsql-hba
 # Desc      :   Refresh Postgres/Pgbouncer HBA Rules
 # Ctime     :   2021-11-02
-# Mtime     :   2022-12-28
+# Mtime     :   2024-08-02
 # Path      :   bin/pgsql-hba
 # Deps      :   ansible-playbook, pgsql.yml
-# Author    :   Ruohang Feng (rh@vonng.com)
-# License   :   AGPLv3
+# License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 #==============================================================#
 APP_NAME="$(basename $0)"
 APP_DIR="$(cd $(dirname $0) && pwd)"
@@ -25,7 +25,7 @@ PIGSTY_HOME=$(cd $(dirname ${APP_DIR}) && pwd)
 #--------------------------------------------------------------#
 # Utils
 #--------------------------------------------------------------#
-__CN='\033[0m';__CB='\033[0;30m';__CR='\033[0;31m';__CG='\033[0;32m';
+__CN='\033[0m';__CK='\033[0;30m';__CR='\033[0;31m';__CG='\033[0;32m';
 __CY='\033[0;33m';__CB='\033[0;34m';__CM='\033[0;35m';__CC='\033[0;36m';__CW='\033[0;37m';
 function log_info() {  printf "[${__CG} OK ${__CN}] ${__CG}$*${__CN}\n";   }
 function log_warn() {  printf "[${__CY}WARN${__CN}] ${__CY}$*${__CN}\n";   }
@@ -63,8 +63,8 @@ fi
 if (($# == 1)); then
 	log_line "EXECUTE"
 	log_warn "reload hba rules for '${PG_CLUSTER}'"
-  log_hint "$ ./pgsql.yml -l '${PG_CLUSTER}' -t pg_hba,pgbouncer_hba,pgbouncer_reload"
-  "${PIGSTY_HOME}/pgsql.yml" -l "${PG_CLUSTER}" -t pg_hba,pgbouncer_hba,pgbouncer_reload
+  log_hint "$ ./pgsql.yml -l '${PG_CLUSTER}' -t pg_hba,pg_reload,pgbouncer_hba,pgbouncer_reload"
+  "${PIGSTY_HOME}/pgsql.yml" -l "${PG_CLUSTER}" -t pg_hba,pg_reload,pgbouncer_hba,pgbouncer_reload
 	RETURN_CODE=$?
 
   log_line "SUMMARY"
@@ -106,13 +106,13 @@ done
 # Reload Postgres HBA
 log_line "EXECUTE"
 log_warn "reload hba rules on specific ${PG_CLUSTER} members"
-log_hint "$ ./pgsql.yml -l '${TARGET_PATTERN}' -t pg_hba,pgbouncer_hba,pgbouncer_reload"
-"${PIGSTY_HOME}/pgsql.yml" -l "${TARGET_PATTERN}" -t pg_hba,pgbouncer_hba,pgbouncer_reload
+log_hint "$ ./pgsql.yml -l '${TARGET_PATTERN}' -t pg_hba,pg_reload,pgbouncer_hba,pgbouncer_reload"
+"${PIGSTY_HOME}/pgsql.yml" -l "${TARGET_PATTERN}" -t pg_hba,pg_reload,pgbouncer_hba,pgbouncer_reload
 RETURN_CODE=$?
 
 log_line "SUMMARY"
 if [[ ${RETURN_CODE} -eq 0 ]]; then
-  log_info "reload hba rules for ${IP_LIST} of ${PG_CLUSTER } complete"
+  log_info "reload hba rules for ${IP_LIST} of ${PG_CLUSTER} complete"
   exit 0
 else
   log_error "fail to reload hba rules for ${IP_LIST} of ${PG_CLUSTER}"

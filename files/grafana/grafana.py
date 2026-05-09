@@ -1,44 +1,38 @@
 #!/usr/bin/env python3
+#==============================================================#
+# File      :   grafana.py
+# Desc      :   dump/load/init grafana dashboards
+# Ctime     :   2022-11-23
+# Mtime     :   2026-01-29
+# Path      :   files/grafana/grafana.py
+# License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
+#==============================================================#
 import os, sys, json, requests
 
 # grafana access info
-ENDPOINT = os.environ.get("GRAFANA_ENDPOINT", 'http://g.pigsty:3000')
+ENDPOINT = os.environ.get("GRAFANA_ENDPOINT", 'http://i.pigsty/ui')
 USERNAME = os.environ.get("GRAFANA_USERNAME", 'admin')
 PASSWORD = os.environ.get("GRAFANA_PASSWORD", 'pigsty')
-PORTALS = os.environ.get("INFRA_PORTAL", "")
-USE_HTTPS = os.environ.get("USE_HTTPS", "false")
+CREATE_FOLDERS = True
+IGNORED_DIRS = {'__pycache__'}
 
 METADB_PASSWORD = 'DBUser.Viewer'
 DEFAULT_DATASOURCES = {
     'ds-prometheus': {'uid': 'ds-prometheus', 'orgId': 1, 'name': 'Prometheus', 'type': 'prometheus', 'typeName': 'Prometheus', 'typeLogoUrl': 'public/app/plugins/datasource/prometheus/img/prometheus_logo.svg', 'access': 'proxy',
-     'url': 'http://127.0.0.1:9090', 'user': '', 'database': '', 'basicAuth': False, 'isDefault': True, 'jsonData': {'queryTimeout': '60s', 'timeInterval': '2s', 'tlsAuth': False, 'tlsAuthWithCACert': False}, 'readOnly': False},
+     'url': 'http://127.0.0.1:9058', 'user': '', 'database': '', 'basicAuth': False, 'isDefault': True, 'jsonData': {'queryTimeout': '60s', 'timeInterval': '2s', 'tlsAuth': False, 'tlsAuthWithCACert': False}, 'readOnly': False},
     'ds-meta': {'uid': 'ds-meta', 'orgId': 1, 'name': 'Meta', 'type': 'postgres', 'typeName': 'PostgreSQL', 'access': 'proxy', 'url': '127.0.0.1:5432', 'user': 'dbuser_view', 'database': 'meta', 'basicAuth': False, 'isDefault': False, 'readOnly': True,
      'jsonData': {'connMaxLifetime': 14400, 'maxIdleConns': 10, 'maxOpenConns': 64,  'postgresVersion': 1500, 'sslmode': 'require', 'tlsAuth': False, 'tlsAuthWithCACert': False}, 'secureJsonData': { 'password': METADB_PASSWORD }},
-    'ds-loki': {'uid': 'ds-loki', 'orgId': 1, 'name': 'Loki', 'type': 'loki', 'typeName': 'Loki', 'access': 'proxy', 'url': 'http://127.0.0.1:3100', 'basicAuth': False, 'isDefault': False, 'jsonData': {}, 'readOnly': False}}
+    'ds-vlogs': {'uid': 'ds-vlogs', 'orgId': 1, 'name': 'Loki', 'type': 'loki', 'typeName': 'Loki', 'access': 'proxy', 'url': 'http://127.0.0.1:3100', 'basicAuth': False, 'isDefault': False, 'jsonData': {}, 'readOnly': False}}
 
 
-##########################################
-# load dashboard
-############################w##############
-# replace all url according to environment
-REPLACEMENT = {}
-if PORTALS != '':
-    REPLACEMENT = {i.split('=')[0]: i.split('=')[1] for i in PORTALS.split(',')}
+def is_ignored_dir(name):
+    return name in IGNORED_DIRS
 
-SCHEME = 'http://'
-if USE_HTTPS in ('true', 'True', 'TRUE', 'yes', 'ok', 'y', 'aye'):
-    SCHEME = 'https://'
 
-def host_replace(s):
-    if 'home' in REPLACEMENT and REPLACEMENT['home'] != 'h.pigsty':
-        s = s.replace('http://h.pigsty/', SCHEME + REPLACEMENT['home'] + '/')
-    if 'alertmanager' in REPLACEMENT and REPLACEMENT['alertmanager'] != 'a.pigsty':
-        s = s.replace('http://a.pigsty', SCHEME + REPLACEMENT['alertmanager'])
-    if 'prometheus' in REPLACEMENT and REPLACEMENT['prometheus'] != 'p.pigsty':
-        s = s.replace('http://p.pigsty', SCHEME + REPLACEMENT['prometheus'])
-    if 'grafana' in REPLACEMENT and REPLACEMENT['grafana'] != 'g.pigsty':
-        s = s.replace('http://g.pigsty', SCHEME + REPLACEMENT['grafana'])
-    return s
+def list_dashboard_dir(path):
+    return [name for name in os.listdir(path) if not is_ignored_dir(name)]
+
 
 
 ##########################################
@@ -92,10 +86,11 @@ def add_dashboard(d, folder=None):
     """put raw dashboard"""
     d["id"] = None
     payload = {"dashboard": d, "overwrite": True}
-    if folder is not None and folder != "":
-        payload["folderUid"] = folder
-    else:
-        payload["folderId"] = 0
+    if CREATE_FOLDERS:
+        if folder is not None and folder != "":
+            payload["folderUid"] = folder
+        else:
+            payload["folderId"] = 0
     return post('dashboards/db', payload)
 
 
@@ -129,6 +124,8 @@ def list_folders():
 
 
 def add_folder(uid, title=""):
+    if not CREATE_FOLDERS:
+        return
     if title == "":
         title = uid.upper()
     post('folders', {"uid": uid, "title": title})
@@ -219,19 +216,37 @@ def dashboard_raw(d):
 def load_dashboard(path, substitute=False):
     if substitute:
         with open(path) as src:
-            raw = host_replace(src.read())
+            raw = src.read()
             return json.loads(raw)
     else:
         return json.load(open(path))
 
+# json serializer: use compact_json if available, fallback to standard json
+try:
+    from compact_json import Formatter
+    _formatter = Formatter()
+    _formatter.max_inline_length = 400
+    _formatter.max_inline_complexity = 10
+    _formatter.max_compact_list_complexity = 10
+    _formatter.indent_spaces = 2
+    _formatter.nested_bracket_padding = False
+    _formatter.simple_bracket_padding = False
+    _formatter.colon_padding = False
+    _formatter.comma_padding = False
+    def dump_json(data, file):
+        file.write(_formatter.serialize(data))
+except:
+    def dump_json(data, file):
+        json.dump(data, file, indent=1, separators=(',', ':'), sort_keys=True)
 
 def dump_dashboard_to_file(d, path):
     with open(path, 'w') as dst:
         raw = dashboard_raw(d)
         raw["version"] = 1
-        raw["author"] = "Vonng (rh@vonng.com)"
-        raw["license"] = "AGPLv3"
-        json.dump(raw, dst, indent=4, sort_keys=True)
+        raw["author"] = "Ruohang Feng (rh@vonng.com)"
+        raw["license"] = "https://pigsty.io/docs/about/license/"
+        dump_json(raw, dst)
+        #json.dump(raw, dst, indent=1, separators=(',', ':'), sort_keys=True)
 
 
 def dump_dashboard(d, home):
@@ -241,7 +256,7 @@ def dump_dashboard(d, home):
         dir_uid = '.'
     p = os.path.join(home, dir_uid, db_uid + '.json')
     with open(p, 'w') as dst:
-        json.dump(dashboard_raw(d), dst, indent=4, sort_keys=True)
+        dump_json(dashboard_raw(d), dst)
 
 
 ##########################################
@@ -260,7 +275,7 @@ def init_all(dashboard_dir):
 
     # load home dashboards
     folders = []
-    for f in os.listdir(dashboard_dir):
+    for f in list_dashboard_dir(dashboard_dir):
         abs_path = os.path.join(dashboard_dir, f)
         if os.path.isfile(abs_path) and f.endswith('.json')  and not f.startswith('.'):
             print("init dashboard : %s" % f)
@@ -278,7 +293,7 @@ def init_all(dashboard_dir):
         print("init folder %s" % folder_name)
         add_folder(folder_name, folder_name.upper())
 
-        for f in os.listdir(folder_path):
+        for f in list_dashboard_dir(folder_path):
             abs_path = os.path.join(dashboard_dir, folder_name, f)
             if os.path.isfile(abs_path) and f.endswith('.json') and not f.startswith('.'):
                 print("init dashboard: %s / %s" % (folder_name, f))
@@ -288,7 +303,7 @@ def init_all(dashboard_dir):
 def load_all(dashboard_dir):
     """load dashboards and folders"""
     folders = []
-    for f in os.listdir(dashboard_dir):
+    for f in list_dashboard_dir(dashboard_dir):
         abs_path = os.path.join(dashboard_dir, f)
         if os.path.isfile(abs_path) and f.endswith('.json') and not f.startswith('.'):
             print("load dashboard : %s" % f)
@@ -300,7 +315,7 @@ def load_all(dashboard_dir):
         print("add folder %s" % folder_name)
         add_folder(folder_name, folder_name.upper())
 
-        for f in os.listdir(folder_path):
+        for f in list_dashboard_dir(folder_path):
             abs_path = os.path.join(dashboard_dir, folder_name, f)
             if os.path.isfile(abs_path) and f.endswith('.json') and not f.startswith('.'):
                 print("load dashboard: %s / %s" % (folder_name, f))
@@ -313,8 +328,8 @@ def dump_all(dashboard_dir):
         print("dump: create dashboard dir %s" % dashboard_dir)
         os.mkdir(dashboard_dir)
     dbmeta = list_dashboards()
-    folders = set([i.get('folderUid') for i in dbmeta if 'folderUid' in i and i.get('type') != 'dash-folder'])
-    dashdbs = [(i.get('uid'), i.get('folderUid', '.')) for i in dbmeta if i.get('type') != 'dash-folder']
+    folders = set([i.get('folderUid') for i in dbmeta if 'folderUid' in i and i.get('type') != 'dash-folder' and not is_ignored_dir(i.get('folderUid'))])
+    dashdbs = [(i.get('uid'), i.get('folderUid', '.')) for i in dbmeta if i.get('type') != 'dash-folder' and not is_ignored_dir(i.get('folderUid', '.'))]
     for d in folders:
         abs_path = os.path.join(dashboard_dir, d)
         if os.path.isfile(abs_path):

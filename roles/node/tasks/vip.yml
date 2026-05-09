@@ -9,8 +9,8 @@
 #--------------------------------------------------------------#
 # Check VIP config                                   [vip_check]
 #--------------------------------------------------------------#
-- name: check etcd identity
-  tags: vip_check
+- name: check vip identity
+  tags: [ node_vip, vip_check ]
   assert:
     that:
       - vip_address is defined and vip_address != ''
@@ -28,6 +28,8 @@
     dest: /etc/keepalived/keepalived.conf
     mode: 0644
   vars:
+    # JMESPath query to find all hosts with same vip_address:
+    # [@.*] - flatten hostvars dict to array, [0] - unwrap outer array, [?...] - filter by vip_address
     vip_cluster_members_query: "[@.*][0][?vip_address=='{{ vip_address }}']"
 
 #--------------------------------------------------------------#
@@ -35,13 +37,15 @@
 #--------------------------------------------------------------#
 - name: launch keepalived service unit
   tags: [ node_vip, vip_launch ]
-  systemd: name=keepalived enabled=true state=restarted
+  ignore_errors: true
+  systemd: name=keepalived enabled=true state=restarted daemon_reload=yes
 
 #--------------------------------------------------------------#
 # Reload keepalived                                 [vip_reload]
 #--------------------------------------------------------------#
 - name: reload keepalived service unit
   tags: [ node_vip, vip_reload, vip_refresh ]
-  systemd: name=keepalived enabled=true state=reloaded
+  ignore_errors: true
+  systemd: name=keepalived enabled=true state=reloaded daemon_reload=yes
 
 ...

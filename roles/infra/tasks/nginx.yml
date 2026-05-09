@@ -1,38 +1,109 @@
 ---
 #--------------------------------------------------------------#
-# 1. Nginx Config                                 [nginx_config]
+# 1. Nginx Directory                                 [nginx_dir]
+#--------------------------------------------------------------#
+- name: create nginx dir
+  tags: nginx_dir
+  file:
+    path: "{{ item.path }}"
+    state: "{{ item.state | default('directory') }}"
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.group | default('nginx') }}"
+    mode:  "{{ item.mode | default('0755') }}"
+  with_items:
+    - { path: "{{ nginx_home }}"        ,owner: nginx }
+    - { path: "{{ nginx_home }}/acme"   ,owner: nginx }
+    - { path: "{{ nginx_home }}/pigsty" ,owner: nginx }
+
+
+#--------------------------------------------------------------#
+# 2. Nginx Config                                 [nginx_config]
 #--------------------------------------------------------------#
 - name: config nginx server
   tags: nginx_config
   block:
 
+    - name: clean nginx config dir
+      tags: nginx_clean
+      when: nginx_clean | default(false) | bool and nginx_enabled | bool
+      file: path=/etc/nginx/conf.d state=absent
+
     - name: create nginx config dir
-      file: path={{ item.path }} state={{ item.state }}
+      file:
+        path: "{{ item.path }}"
+        state: "{{ item.state | default('directory') }}"
+        owner: "{{ item.owner | default('root') }}"
+        group: "{{ item.group | default('nginx') }}"
+        mode: "{{ item.mode | default('0750') }}"
       with_items:
-        - { path: /etc/nginx/conf.d/cert ,state: directory }
-        - { path: /etc/nginx/conf.d/haproxy ,state: directory }
-        - { path: /etc/nginx/conf.d/default.conf ,state: absent }
+        - { path: /etc/nginx/conf.d }
+        - { path: /etc/nginx/conf.d/cert }
+        - { path: /etc/nginx/conf.d/haproxy }
+        - { path: /etc/nginx/conf.d/default.conf, state: absent }
 
-    # main config
-    - name: render nginx main config
-      template: src=nginx/nginx.conf.j2 dest=/etc/nginx/nginx.conf
+    - name: render nginx config
+      template:
+        src: "nginx/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: nginx
+        mode: "{{ item.mode }}"
+      with_items:
+        - { src: nginx.conf.j2, dest: /etc/nginx/nginx.conf, mode: '0644' }
+        - { src: link-cert.j2 , dest: /etc/nginx/link-cert , mode: '0750' }
+        - { src: sign-cert.j2 , dest: /etc/nginx/sign-cert , mode: '0750' }
+        - { src: htpasswd.j2  , dest: /etc/nginx/.htpasswd , mode: '0640' }
 
-    # server config
     - name: render nginx server conf
       when: upstream.domain is defined and upstream.domain != ''
-      template: src=nginx/server.conf.j2 dest=/etc/nginx/conf.d/{{ upstream_name }}.conf
-      vars: { upstream_name: '{{ item.key }}' , upstream: '{{ item.value }}' }
-      with_dict: "{{ infra_portal|default({}) }}"
+      template:
+        src: "nginx/{{ upstream_conf }}"
+        dest: "/etc/nginx/conf.d/{{ upstream_name }}.conf"
+        owner: root
+        group: nginx
+        mode: '0644'
+      vars:
+        upstream_name: '{{ item.key }}'
+        upstream: '{{ item.value }}'
+        upstream_conf: '{% if "conf" in item.value %}{{ item.value.conf }}{% elif item.key == "home" %}home.conf{% elif "path" in item.value %}path.conf{% elif "endpoint" in item.value %}endpoint.conf{% endif %}'
+      with_dict: "{{ infra_portal | default({}) }}"
+
+    - name: nginx pre-launch adjustment
+      tags: nginx_firewall
+      ignore_errors: true
+      shell: |
+        if command -v semanage &>/dev/null; then
+            setsebool -P httpd_can_network_connect on
+            setsebool -P httpd_can_network_relay on
+            semanage fcontext -a -t httpd_sys_content_t "{{ nginx_home }}(/.*)?" 2>/dev/null || \
+            semanage fcontext -m -t httpd_sys_content_t "{{ nginx_home }}(/.*)?"
+            semanage fcontext -a -t httpd_sys_content_t "{{ nginx_data }}(/.*)?" 2>/dev/null || \
+            semanage fcontext -m -t httpd_sys_content_t "{{ nginx_data }}(/.*)?"
+            restorecon -Rv {{ nginx_home }} {{ nginx_data }}
+        fi
+        if systemctl is-active firewalld &>/dev/null; then
+            firewall-cmd --permanent --add-port={{ nginx_port }}/tcp
+            firewall-cmd --reload
+        fi
+        if [[ "{{ os_package }}" == "deb" ]]; then
+            if command -v ufw &>/dev/null && ufw status | grep -q "Status: active"; then
+              ufw allow {{ nginx_port }}/tcp
+            fi
+        fi
+        chown -R root:nginx "{{ nginx_data }}";
+        /bin/true
+      args: { executable: /bin/bash }
 
 
 #--------------------------------------------------------------#
-# 2. Nginx Cert                                     [nginx_cert]
+# 3. Nginx Cert                                     [nginx_cert]
 #--------------------------------------------------------------#
-# check nginx cert & key file exists @ files/pki/nginx/pigsty.{crt|key}
 - name: check nginx cert key exists
   tags: [ nginx_cert, nginx_cert_check ]
-  become: no
-  delegate_to: localhost
+  become: false
+  connection: local
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
   block:
     - name: check files/pki/nginx/pigsty.key exists
       stat: path=files/pki/nginx/pigsty.key
@@ -43,100 +114,130 @@
       register: nginx_crt_exists
 
     - name: set nginx_cert_exists
-      set_fact: { nginx_cert_exists: "{{ nginx_key_exists.stat.exists|bool and nginx_crt_exists.stat.exists|bool }}" }
+      set_fact:
+        nginx_cert_exists: "{{ nginx_key_exists.stat.exists | bool and nginx_crt_exists.stat.exists | bool }}"
 
 - name: generate nginx cert
   tags: [ nginx_cert, nginx_cert_issue ]
-  become: no
-  delegate_to: localhost
-  when: not nginx_cert_exists|bool
+  become: false
+  connection: local
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  when: not nginx_cert_exists | bool
   block:
 
     - name: generate private key for nginx server
-      connection: local
       openssl_privatekey:
         path: files/pki/nginx/pigsty.key
-        mode: 0600
+        mode: '0600'
 
     - name: generate signing request for nginx
-      connection: local
       openssl_csr:
         path: files/pki/csr/pigsty.csr
         privatekey_path: files/pki/nginx/pigsty.key
+        force: true
         common_name: pigsty
         organization_name: pigsty
         organizational_unit_name: nginx
-        force: yes
-        subject_alt_name: "{% set san = [] %}{% for name,srv in infra_portal.items() %}{% if srv.domain is defined and srv.domain != '' %}{{ san.append('DNS:'+srv.domain) }}{% endif %}{% endfor %}{{ san.append('DNS:localhost') }}{{ san.append('IP:' + inventory_hostname) }}{{ san }}"
+        subject_alt_name: "{% set san = ['DNS:i.pigsty'] %}{% for name,srv in infra_portal.items() %}{% if srv.domain is defined and srv.domain != '' %}{{ san.append('DNS:'+srv.domain) }}{% endif %}{% endfor %}{{ san.append('DNS:localhost') }}{{ san.append('IP:' + inventory_hostname) }}{{ san | unique | list }}"
+        key_usage:
+          - digitalSignature
+          - keyEncipherment
+        key_usage_critical: true
+        extended_key_usage:
+          - serverAuth
 
+    # since 2025, the max validity of a self-signed certificate in Safari / Chrome: 398 days
     - name: signing nginx cert
-      connection: local
       openssl_certificate:
         path: files/pki/nginx/pigsty.crt
         csr_path: files/pki/csr/pigsty.csr
+        provider: ownca
+        force: true
         ownca_path: files/pki/ca/ca.crt
         ownca_privatekey_path: files/pki/ca/ca.key
-        provider: ownca
-        selfsigned_not_after: "+{{ cert_validity }}"
-        mode: 0644
+        ownca_not_after: "+{{ nginx_cert_validity | default('397d') }}"
+        mode: '0644'
 
-- name: copy nginx certs
-  become: yes
+- name: copy nginx ssl certs
   tags: [ nginx_cert, nginx_cert_copy ]
-  block:
-    - name: copy nginx ssl cert
-      copy: src="files/pki/nginx/pigsty.crt" dest="/etc/nginx/conf.d/cert/pigsty.crt" owner=root group=root mode=0644
-    - name: copy nginx ssl key
-      copy: src="files/pki/nginx/pigsty.key" dest="/etc/nginx/conf.d/cert/pigsty.key" owner=root group=root mode=0600
+  copy:
+    src: "files/pki/nginx/{{ item.name }}"
+    dest: "/etc/nginx/conf.d/cert/{{ item.name }}"
+    owner: root
+    group: nginx
+    mode: "{{ item.mode }}"
+  with_items:
+    - { name: pigsty.crt, mode: '0644' }
+    - { name: pigsty.key, mode: '0640' }
+
+- name: link nginx certs
+  tags: [ nginx_cert, nginx_cert_copy ]
+  become: true
+  ignore_errors: true
+  command: /etc/nginx/link-cert
 
 
 #--------------------------------------------------------------#
-# 3. Nginx Static Content                         [nginx_static]
+# 4. Nginx Static Content                         [nginx_static]
 #--------------------------------------------------------------#
 # nginx_dir, nginx_ca, nginx_logo, nginx_index, nginx_pev
 - name: setup nginx static content
   tags: nginx_static
   block:
 
-    - name: create nginx content directory
-      tags: nginx_dir
-      file: path={{ item }} state=directory
+    - name: create nginx content dir
+      file:
+        path: "{{ item.path }}"
+        state: "{{ item.state | default('directory') }}"
+        owner: "{{ item.owner | default('root') }}"
+        group: "{{ item.group | default('nginx') }}"
+        mode: "{{ item.mode | default('0755') }}"
       with_items:
-        - "{{ nginx_home }}"
-        - "{{ nginx_home }}/logs"
-        - "{{ nginx_home }}/schema"
-        - "{{ nginx_home }}/report"
+        - { path: "{{ nginx_home }}/logs"   ,owner: nginx }
+        - { path: "{{ nginx_home }}/repos"  ,owner: nginx }
+        - { path: "{{ nginx_home }}/schema" ,owner: nginx }
+        - { path: "{{ nginx_home }}/report" ,owner: nginx }
 
     - name: copy pigsty ca cert
       tags: nginx_ca
-      copy: src=files/pki/ca/ca.crt dest=/{{ nginx_home }}/ca.crt
-
-    #- name: copy pigsty logo file
-    #  tags: nginx_logo
-    #  copy: src=icon.svg dest=/{{ nginx_home }}/icon.svg
+      copy: src=files/pki/ca/ca.crt dest={{ nginx_home }}/ca.crt owner=root group=nginx mode=0644
 
     - name: render nginx home page
       tags: nginx_index
-      template: src=nginx/index.html.j2 dest=/{{ nginx_home }}/index.html
       ignore_errors: true
+      template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: nginx
+        mode: '0644'
       vars:
         scheme: "{% if nginx_sslmode == 'enforce' %}https{% else %}http{% endif %}"
-        grafana_prefix: "{% if nginx_sslmode == 'enforce' %}https{% else %}http{% endif %}://{{ infra_portal.grafana.domain }}"
+      with_items:
+        - { src: nginx/index.html.j2, dest: "{{ nginx_home }}/index.html" }
+        - { src: nginx/index.zh.html.j2, dest: "{{ nginx_home }}/zh.html" }
+        - { src: nginx/404.html.j2, dest: "{{ nginx_home }}/404.html" }
+
+    - name: copy pev html to nginx home
+      tags: nginx_pev
+      ignore_errors: true
+      shell: |
+        if [ -f /usr/share/pev2.html ]; then
+          cp -f /usr/share/pev2.html {{ nginx_home }}/pev.html
+          chown root:nginx {{ nginx_home }}/pev.html
+          chmod 0644 {{ nginx_home }}/pev.html
+        fi
+      args: { executable: /bin/bash }
+
 
 #--------------------------------------------------------------#
-# 4. Nginx Launch                                 [nginx_launch]
+# 5. Nginx Launch                                 [nginx_launch]
 #--------------------------------------------------------------#
 - name: launch nginx service
   tags: nginx_launch
   when: nginx_enabled|bool
   block:
-
-    - name: disable firewall and selinux for nginx
-      tags: nginx_firewall
-      when: os_package == 'rpm'
-      ignore_errors: true
-      shell: setenforce 0; systemctl stop firewalld; /bin/true;
-      args: { executable: /bin/bash }
 
     - name: restart nginx service
       systemd: name=nginx state=restarted enabled=yes daemon_reload=yes
@@ -146,24 +247,36 @@
 
 
 #--------------------------------------------------------------#
-# 5. Nginx Exporter                             [nginx_exporter]
+# 6. Nginx Certbot                               [nginx_certbot]
+#--------------------------------------------------------------#
+- name: sign nginx certs with certbot
+  become: true
+  tags: nginx_certbot
+  when: certbot_sign is defined and certbot_sign | bool
+  ignore_errors: true
+  command: /etc/nginx/sign-cert
+
+- name: reload nginx service
+  tags: nginx_reload
+  when: nginx_enabled|bool
+  systemd: name=nginx state=reloaded enabled=yes daemon_reload=yes
+
+
+#--------------------------------------------------------------#
+# 7. Nginx Exporter                             [nginx_exporter]
 #--------------------------------------------------------------#
 - name: setup nginx exporter
   ignore_errors: true
   tags: nginx_exporter
   when: nginx_exporter_enabled|bool
   block:
-
+    - name: copy nginx_exporter systemd service
+      template: src=nginx/nginx_exporter.svc dest={{ systemd_dir }}/nginx_exporter.service owner=root group=root mode='0644'
     - name: config nginx_exporter
-      copy:
-        dest: /etc/default/nginx_exporter
-        content: 'NGINX_EXPORTER_OPTS="-nginx.scrape-uri http://127.0.0.1:80/nginx"'
-
-    - name: restart nginx_exporter service
+      template: src=nginx/nginx_exporter.env dest=/etc/default/nginx_exporter owner=root group=root mode='0644'
+    - name: launch nginx_exporter service
       systemd: name=nginx_exporter state=restarted enabled=yes daemon_reload=yes
-
     - name: wait for nginx exporter
-      wait_for: host=127.0.0.1 port=9113 state=started timeout=10
-
+      wait_for: host=127.0.0.1 port={{ nginx_exporter_port | default(9113) }} state=started timeout=10
 
 ...

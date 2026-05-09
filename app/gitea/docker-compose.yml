@@ -1,5 +1,4 @@
 # check .env files before running
-version: "3"
 services:
   server:
     image: gitea/gitea
@@ -30,4 +29,4 @@ services:
       - /etc/localtime:/etc/localtime:ro   # read system localtime
     ports:
       - "${GITEA_PORT}:${GITEA_PORT}"      # expose web service on 8889
-      - "${GITEA_SSH_PORT}:2222"           # expose ssh service on port 222
+      - "${GITEA_SSH_PORT}:2222"           # expose ssh service on port 2222

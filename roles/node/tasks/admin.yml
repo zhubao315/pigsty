@@ -1,22 +1,48 @@
 ---
 #--------------------------------------------------------------#
-# Stage 1: Add /etc/profile                       [node_profile]
+# Stage 1: Add /etc/profile/node.sh               [node_profile]
 #--------------------------------------------------------------#
 - name: write node etc profile
   tags: node_profile
-  copy: src=node.sh dest=/etc/profile.d/node.sh mode=0644
-
+  copy: src="node.sh" dest="/etc/profile.d/node.sh" mode=0644
+#--------------------------------------------------------------#
+# Stage 2: Add node aliases                         [node_alias]
+#--------------------------------------------------------------#
+- name: write node aliases
+  tags: node_alias
+  when: node_aliases is defined and node_aliases|length > 0
+  copy:
+    dest: /etc/profile.d/node.alias.sh
+    mode: 0644
+    content: |
+      #!/bin/bash
+      {% for k, v in node_aliases.items() %}
+      alias {{ k }}='{{ v }}'
+      {% endfor %}
 
 #--------------------------------------------------------------#
-# Stage 2: Setup pam ulimit for node users         [node_ulimit]
+# Stage 3: Add pip config                             [node_pip]
+#--------------------------------------------------------------#
+- name: write node pip config
+  tags: node_pip
+  when: region is defined and region == 'china'
+  copy:
+    dest: /etc/pip.conf
+    mode: 0644
+    content: |
+      [global]
+      index-url = https://pypi.tuna.tsinghua.edu.cn/simple
+      trusted-host = pypi.tuna.tsinghua.edu.cn
+
+#--------------------------------------------------------------#
+# Stage 4: Setup pam ulimit for node users         [node_ulimit]
 #--------------------------------------------------------------#
 - name: set pam ulimit
   tags: node_ulimit
   copy: src=limits.conf dest=/etc/security/limits.d/limits.conf mode=0644
 
-
 #--------------------------------------------------------------#
-# Stage 3: Create data dir if not exists             [node_data]
+# Stage 5: Create data dir if not exists             [node_data]
 #--------------------------------------------------------------#
 - name: assure node data dir exists
   tags: node_data
@@ -26,28 +52,42 @@
     state: directory
     owner: root
     group: root
-    mode: '0777'
-
+    mode: '0755'
 
 #--------------------------------------------------------------#
-# Stage 5: Create default users/groups              [node_admin]
+# Stage 6: Create default users/groups              [node_admin]
 #--------------------------------------------------------------#
+# always create admin group
+- name: create os user group admin
+  tags: node_admin
+  group: name=admin gid={{ node_admin_uid }}
+
 - name: create os node users and groups
   tags: node_admin
   when: node_admin_enabled
   block:
-
     # admin user , group, privileges
-    - name: create os user group admin
-      group: name=admin gid={{ node_admin_uid }}
     - name: create os user admin
-      user: name={{ node_admin_username }} uid={{ node_admin_uid }} home=/home/{{ node_admin_username }} group=admin generate_ssh_key=yes
+      user: name={{ node_admin_username }} uid={{ node_admin_uid }} home=/home/{{ node_admin_username }} shell=/bin/bash groups=admin generate_ssh_key=yes
 
-    - name: grant admin group nopass sudo
+    - name: grant current admin user admin group
+      when: node_user is defined and node_user != '' and node_user != 'root' and node_user != node_admin_username
+      ignore_errors: true
+      shell: |
+        usermod -aG admin "{{ node_user | default('root') }}" || /bin/true;
+
+    # node_admin_sudo: all = require password, nopass = no password required, limit = limited commands
+    - name: grant admin user sudo privilege
       copy:
-        content: "%admin ALL=(ALL) NOPASSWD: ALL"
         dest: /etc/sudoers.d/{{ node_admin_username }}
         mode: 0440
+        content: |
+          {% if node_admin_sudo == 'nopass' %}%admin ALL=(ALL) NOPASSWD: ALL
+          {% elif node_admin_sudo == 'all' %}%admin ALL=(ALL) ALL
+          {% elif node_admin_sudo == 'limit' %}%admin ALL=(ALL) NOPASSWD: /bin/systemctl, /usr/bin/journalctl, /bin/cat, /bin/less, /bin/tail, /bin/head
+          {% else %}# node_admin_sudo={{ node_admin_sudo }} not recognized, using nopass as default
+          %admin ALL=(ALL) NOPASSWD: ALL
+          {% endif %}
 
     - name: touch admin user ssh config
       copy: src=ssh.config dest=/home/{{ node_admin_username }}/.ssh/config mode=0600 owner={{ node_admin_username }} group=admin
@@ -71,8 +111,8 @@
       ignore_errors: true
       delegate_to: "{{ item[1] }}"
       with_nested:
-        - "{{ admin_ssh_keys.stdout }}"
-        - "{{ play_hosts }}"
+        - "{{ [admin_ssh_keys.stdout] }}"
+        - "{{ ansible_play_hosts }}"
 
     # add additional public keys
     - name: add admin public keys

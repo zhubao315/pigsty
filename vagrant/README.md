@@ -6,86 +6,103 @@
 
 
 
+--------
+
 ## Quick Start
 
 Create pre-configured environment with `make` shortcuts:
 
 ```bash
-make meta     # singleton meta
-make full     # 4-node sandbox
-make el7      # 3-node el7 test
-make el8      # 3-node el8 test
-make el9      # 3-node el9 test
-make prod     # 42-node prod simulation
-make oss      # 3-node oss building env
-make build    # 7-node pro building env
-make minio    # 3-node minio env
-make check    # 30-node check env
+make meta       # 1-node Ubuntu 24.04 devbox for quick start, dev, test & playground
+make full       # 4-node Ubuntu 24.04 sandbox for HA-testing & feature demonstration
+make simu       # 20-node Ubuntu 24.04 simubox for production environment simulation
+
+# seldom used templates:
+make dual       # 2-node env
+make trio       # 3-node env
 ```
 
+You can use variant alias to create environment with different base image:
 
+```bash
+make meta9      # create singleton-meta node with EL9 base image
+make full22     # create 4-node sandbox with Ubuntu 22.04 base image
+make full26     # create 4-node sandbox with Ubuntu 26.04 base image
+make simu12     # create 20-node simulation env with Debian 12 base image
+...             # available suffix: 8,9,10,12,13,22,24,26
+```
+
+You can also launch pigsty building env with these alias, base image will not be substituted:
+
+```bash
+make oss        # 4-node oss building environment
+make pro        # 6-node pro building environment
+make rpm        # 2-node el9/el10 building env
+make deb        # 5-node debian12/13 + ubuntu22/24/26 building env
+make all        # 7-node building env with all base images
+```
+
+--------
 
 ## Specifications
 
-`Vagranfile` is a ruby script file describing VM nodes. Here are some default specs of Pigsty. 
+`Vagrantfile` is a ruby script file describing VM nodes. Here are some default specs of Pigsty.
 
-|         Templates         | Shortcut |      Spec       |             Comment             |
-|:-------------------------:|:--------:|:---------------:|:-------------------------------:|
-|  [meta.rb](spec/meta.rb)  |   `v1`   |    4C8G x 1     |        Single Meta Node         |
-|  [full.rb](spec/full.rb)  |   `v4`   | 2C4G + 1C2G x 3 |    Full 4 Nodes Sandbox Demo    |
-|   [el7.rb](spec/el7.rb)   |   `v7`   | 2C4G + 1C2G x 3 |     EL7 3-node Testing Env      |
-|   [el8.rb](spec/el8.rb)   |   `v8`   | 2C4G + 1C2G x 3 |     EL8 3-node Testing Env      |
-|   [el9.rb](spec/el9.rb)   |   `v9`   | 2C4G + 1C2G x 3 |     EL9 3-node Testing Env      |
-|   [oss.rb](spec/oss.rb)   |   `vo`   |    4C8G x 3     | 3-Node OSS Building Environment |
-|   [rpm.rb](spec/oss.rb)   |   `vr`   |    4C8G x 3     | 3-Node Rpm Building Environment |
-|   [deb.rb](spec/oss.rb)   |   `vd`   |    4C8G x 4     | 4-Node Deb Building Environment |
-| [build.rb](spec/build.rb) |   `vb`   |    2C4G x 7     | 7-Node Pro Building Environment |
-| [check.rb](spec/check.rb) |   `vc`   |    2C4G x 30    | 30 node el7-9 pg12-16 Check Env |
-| [minio.rb](spec/minio.rb) |   `vm`   | 2C4G x 3 + Disk |  3-Node MinIO/etcd Testing Env  |
-|  [prod.rb](spec/prod.rb)  |   `vp`   |    42 nodes     |  Prod simulation with 45 Nodes  |
-
+|        Templates        |  Nodes  |      Spec       |         Comment         |  Alias  |
+|:-----------------------:|:-------:|:---------------:|:-----------------------:|:-------:|
+| [meta.rb](spec/meta.rb) | 1 node  |    2c4g x 1     |    Single Node Meta     | Devbox  |
+| [dual.rb](spec/dual.rb) | 2 node  |    1c2g x 2     |       Dual Nodes        |         |
+| [trio.rb](spec/trio.rb) | 3 node  |    1c2G x 3     |       Three Nodes       |         |
+| [full.rb](spec/full.rb) | 4 node  | 2c4g + 1c2g x 3 |  Full-Featured 4 Node   | Sandbox |
+| [simu.rb](spec/simu.rb) | 20 node |      misc       |   Prod Env Simulation   | Simubox |
+|  [all.rb](spec/all.rb)  | 7 node  |    2c2g x 7     | 7-Node All Building Env |         |
 
 Each spec file contains a `Specs` variable describe VM nodes. For example, the [`full.rb`](spec/full.rb) contains:
 
 ```ruby
+# full: pigsty full-featured 4-node sandbox for HA-testing & tutorial & practices
+
 Specs = [
-  {"name" => "meta",   "ip" => "10.10.10.10", "cpu" => "2",  "mem" => "4096", "image" => "generic/rocky9" },
-  {"name" => "node-1", "ip" => "10.10.10.11", "cpu" => "1",  "mem" => "2048", "image" => "generic/rocky9" },
-  {"name" => "node-2", "ip" => "10.10.10.12", "cpu" => "1",  "mem" => "2048", "image" => "generic/rocky9" },
-  {"name" => "node-3", "ip" => "10.10.10.13", "cpu" => "1",  "mem" => "2048", "image" => "generic/rocky9" },
+  { "name" => "meta"   , "ip" => "10.10.10.10" ,  "cpu" => "2" ,  "mem" => "4096" ,  "image" => "cloud-image/ubuntu-24.04" },
+  { "name" => "node-1" , "ip" => "10.10.10.11" ,  "cpu" => "1" ,  "mem" => "2048" ,  "image" => "cloud-image/ubuntu-24.04" },
+  { "name" => "node-2" , "ip" => "10.10.10.12" ,  "cpu" => "1" ,  "mem" => "2048" ,  "image" => "cloud-image/ubuntu-24.04" },
+  { "name" => "node-3" , "ip" => "10.10.10.13" ,  "cpu" => "1" ,  "mem" => "2048" ,  "image" => "cloud-image/ubuntu-24.04" },
+]
+
+```
+
+You can use specs with the [`config`](config) script, it will render the final `Vagrantfile` according to the spec and other options
+
+```bash
+	cd ~/pigsty
+	vagrant/config [spec] [image] [scale] [provider]
+
+	vagrant/config meta u24            # use the 1-node spec, use Ubuntu 24.04 base image
+	vagrant/config meta u26            # use the 1-node spec, use Ubuntu 26.04 base image
+	vagrant/config dual el9            # use the 2-node spec, use el9 image instead 
+	vagrant/config trio d12 2          # use the 3-node spec, use debian12 image, double the cpu/mem resource
+	vagrant/config full u22 4          # use the 4-node spec, use ubuntu22 image instead, use 4x cpu/mem resource         
+	vagrant/config simu u24 1 libvirt  # use the 20-node spec, use ubuntu24 image instead, use libvirt as provider instead of virtualbox
+```
+
+You can scale the resource unit with environment variable `VM_SCALE`, the default value is `1`.
+
+For example, if you use `VM_SCALE=2` with `vagrant/config meta u24`, it will double the cpu / mem resources of the meta
+node.
+
+```bash
+Specs = [
+  { "name" => "meta" , "ip" => "10.10.10.10", "cpu" => "8" , "mem" => "16384" , "image" => "cloud-image/ubuntu-24.04" },
 ]
 ```
 
-You can switch specs with the [`switch`](switch) script, it will render the final `Vagrantfile` according to the spec.
-
-```bash
-cd ~/pigsty
-vagrant/switch <spec>
-
-vagrant/switch meta     # singleton meta        | alias:  `make v1`
-vagrant/switch full     # 4-node sandbox        | alias:  `make v4`
-vagrant/switch el7      # 3-node el7 test       | alias:  `make v7`
-vagrant/switch el8      # 3-node el8 test       | alias:  `make v8`
-vagrant/switch el9      # 3-node el9 test       | alias:  `make v9`
-vagrant/switch oss      # 3-node oss build      | alias:  `make vo`
-vagrant/switch rpm      # 3-node rpm build      | alias:  `make vr`
-vagrant/switch deb      # 4-node deb build      | alias:  `make vd`
-vagrant/switch prod     # prod simulation       | alias:  `make vp`
-vagrant/switch build    # building environment  | alias:  `make vd`
-vagrant/switch check    # 30-node check env
-vagrant/switch minio    # 3-node minio env
-```
-
-> You can also add your own specs to [`spec/<name>.rb`] and switch to it with `vagrant/switch name`
-
-
-
+--------
 
 ## Shortcuts
 
 After describing the VM nodes with specs and generate the `vagrant/Vagrantfile`. you can create the VMs with `vagrant up` command.
 
-Pigsty templates will use your `~/.ssh/id_rsa[.pub]` as the default ssh key for vagrant provisioning. 
+Pigsty templates will use your `~/.ssh/id_rsa[.pub]` as the default ssh key for vagrant provisioning.
 
 Make sure you have a valid ssh key pair before you start, you can generate one by: `ssh-keygen -t rsa -b 2048`
 
@@ -107,25 +124,33 @@ make nuke    # destroy all vm & volumes with virsh (if using libvirt)
 ```
 
 
+--------
 
-## Available Images
+## Boxes
 
-Pigsty on EL 7 ~ 9, you can use following OS images from vagrant cloud. It is recommended to use rocky9, rocky8, and centos7.
+Default `VM_IMAGE` aliases (major-only):
 
-```ruby
-Images = {
-  "RHEL"   => { "7"=> "generic/rhel7"   , "8"=> "generic/rhel8"   , "9"=> "generic/rhel9"   },
-  "CentOS" => { "7"=> "generic/centos7"                                                     },
-  "Rocky"  => {                           "8"=> "generic/rocky8"  , "9"=> "generic/rocky9"  },
-  "Oracle" => { "7"=> "generic/oracle7" , "8"=> "generic/oracle8" , "9"=> "generic/oracle9" },
-  "Alma"   => {                           "8"=> "generic/alma8"   , "9"=> "generic/alma9"   },
-}
+```bash
+el8  -> cloud-image/rocky-8
+el9  -> cloud-image/rocky-9
+el10 -> cloud-image/rocky-10
+d12  -> cloud-image/debian-12
+d13  -> cloud-image/debian-13
+u22  -> cloud-image/ubuntu-22.04
+u24  -> cloud-image/ubuntu-24.04
+u26  -> cloud-image/ubuntu-26.04
 ```
 
+Ubuntu 20.04 and Debian 11 shortcuts are intentionally not provided; use an explicit Vagrant box name only for legacy experiments.
+
+
+--------
 
 ## Caveat
 
-If you are using virtualbox, you have to add `10.0.0.0/8` to `/etc/vbox/networks.conf` first to use 10.x.x.x in host-only networks.
+If you are using virtualbox as vagrant provider,
+you have to add `10.0.0.0/8` to `/etc/vbox/networks.conf`,
+so you can use the `10.x.x.x` CIDR as host-only networks.
 
 ```bash
 # /etc/vbox/networks.conf

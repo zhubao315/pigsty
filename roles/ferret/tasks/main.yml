@@ -31,7 +31,8 @@
 # FerretDB is a MongoDB wire protocol compatible database based on PostgreSQL.
 - name: install mongo/ferretdb
   tags: mongo_install
-  package: name=ferretdb state=present
+  environment: "{{ proxy_env | default({}) }}"
+  package: name=ferretdb2 state=present
 
 
 #--------------------------------------------------------------#
@@ -40,7 +41,7 @@
 # purge with ./mongo.yml -e mongo_purge=true -t mongo_purge
 - name: purge mongo/ferretdb cluster
   tags: mongo_purge
-  ignore_errors: yes
+  ignore_errors: true
   when: mongo_purge is defined and mongo_purge|bool
   block:
 
@@ -51,18 +52,18 @@
       file:
         path: "{{ systemd_dir }}/ferretdb.service"
         state: absent
-      vars: { systemd_dir: "{% if os_package is defined and os_package == 'deb' %}/lib/systemd/system/{% else %}/usr/lib/systemd/system{% endif %}" }
 
     - name: purge mongo/ferretdb config file
       file: path="{{ item }}" state=absent
-      with_items: [ /etc/default/ferretdb, /var/lib/mongod/ca.crt, /var/lib/mongod/server.crt, /var/lib/mongod/server.key ]
+      loop: [ /etc/default/ferretdb, /var/lib/mongod/ca.crt, /var/lib/mongod/server.crt, /var/lib/mongod/server.key ]
 
-    - name: remove mongo/ferret register from prometheus target
-      tags: [ mongo_deregister ]
+    - name: remove mongo/ferret register from victoria target
+      tags: [ mongo_deregister, deregister , rm_metrics ]
+
       delegate_to: '{{ item }}'
-      with_items: '{{ groups["infra"] }}'
+      loop: '{{ groups["infra"]|default([]) }}'
       file:
-        path: "{{ prometheus_sd_dir }}/mongo/{{ mongo_cluster }}-{{ mongo_seq }}.yml"
+        path: "/infra/targets/mongo/{{ mongo_cluster }}-{{ mongo_seq }}.yml"
         state: absent
 
 
@@ -75,7 +76,7 @@
 
     - name: render mongo/ferretdb config
       template:
-        src: ferretdb.default.j2
+        src: ferretdb.env
         dest: /etc/default/ferretdb
         owner: root
         group: mongod
@@ -83,10 +84,9 @@
 
     - name: create mongo/ferretdb systemd service
       template:
-        src: ferretdb.service.j2
+        src: ferretdb.svc
         dest: "{{ systemd_dir }}/ferretdb.service"
-      vars:
-        systemd_dir: "{% if os_package is defined and os_package == 'deb' %}/lib/systemd/system/{% else %}/usr/lib/systemd/system{% endif %}"
+
 
 #--------------------------------------------------------------#
 # Config MongoDB SSL Certs                          [mongo_cert]
@@ -112,14 +112,16 @@
 #--------------------------------------------------------------#
 # Register MongoDB                              [mongo_register]
 #--------------------------------------------------------------#
-- name: register mongo/ferretdb as prometheus target
-  tags: [ mongo_register, register_prometheus ]
+- name: register mongo/ferretdb as victoria target
+  tags: [ mongo_register, register , add_metrics ]
   ignore_errors: true
   delegate_to: '{{ item }}'
-  with_items: '{{ groups["infra"] }}'
+  loop: '{{ groups["infra"]|default([]) }}'
   copy:
-    dest: "{{ prometheus_sd_dir }}/mongo/{{ mongo_cluster }}-{{ mongo_seq }}.yml"
-    owner: prometheus
+    dest: "/infra/targets/mongo/{{ mongo_cluster }}-{{ mongo_seq }}.yml"
+    owner: victoria
+    group: infra
+    mode: '0640'
     content: |
       # {{ mongo_cluster }}-{{ mongo_seq }} @ {{ inventory_hostname }}
       - labels: { ip: {{ inventory_hostname }} , ins: {{ mongo_cluster }}-{{ mongo_seq }} , cls: {{ mongo_cluster }} }

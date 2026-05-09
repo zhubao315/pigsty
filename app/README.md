@@ -3,7 +3,6 @@
 Here are some docker compose templates for popular applications that works well with PostgreSQL
 
 * [Supabase](supabase/) : The open source Firebase alternative, built on Postgres
-* [PostgresML](pgml/) : Run LLMs & classical Machine Learning with SQL
 * [FerretDB](ferretdb/) : Open Source MongoDB alternative, built on Postgres
 * [PolarDB](polardb/) : Open Source RAC alternative, built on Postgres
 * [PgAdmin4](pgadmin/) : Postgres Admin Tools
@@ -15,6 +14,7 @@ Here are some docker compose templates for popular applications that works well 
 * [Wiki](wiki/) : Local Wiki Service
 * [NocoDB](nocodb/) : Open source airtable alternative
 * [Odoo](odoo/) : Open Source ERP
+* [Dify](dify/) : Open Source AI Workflow Platform for GenAI Apps.
 * [Metabase](metabase/) : Fast analytics with the friendly UX and integrated tooling
 * [Jupyter](jupyter/) : Run jupyter notebook, the data analysis IDE with docker
 * etc....
@@ -22,7 +22,7 @@ Here are some docker compose templates for popular applications that works well 
 
 **Docker**
 
-You can install docker with the [`docker.yml`](https://github.com/Vonng/pigsty/blob/master/docker.yml) playbook. 
+You can install docker with the [`docker.yml`](https://github.com/pgsty/pigsty/blob/master/docker.yml) playbook. 
 If you wish to use a mirror, add them to `docker_registry_mirrors`. To use another registry: 
 
 ```bash
@@ -46,6 +46,7 @@ wiki      : { domain: wiki.pigsty ,endpoint: "127.0.0.1:9002"   }
 noco      : { domain: noco.pigsty ,endpoint: "127.0.0.1:9003"   }
 odoo      : { domain: odoo.pigsty ,endpoint: "127.0.0.1:8069" ,websocket: true }
 supa      : { domain: supa.pigsty ,endpoint: "127.0.0.1:8000" ,websocket: true }
+dify      : { domain: dify.pigsty ,endpoint: "127.0.0.1:8001" ,websocket: true }
 ```
 
 **Pull Image**
@@ -145,8 +146,8 @@ cat /tmp/docker.tgz | gzip -d -c - | docker load
 
 ## Visualization App
 
-Check [pigsty-app](https://github.com/Vonng/pigsty-app) for details.
+Check [pigsty-app](https://github.com/pgsty/pigsty-app) for details.
 
-Pigsty has one embed visualization app: [pglog](https://demo.pigsty.cc/d/pglog-overview) which is used for pg csv log analysis.
+Pigsty has one embed visualization app: [pglog](https://demo.pigsty.io/ui/d/pglog-overview) which is used for pg csv log analysis.
 
-There's another visualization app works on pigsty: ISD : noaa weather data visualization: [github.com/Vonng/isd](https://github.com/Vonng/isd), [Demo](https://demo.pigsty.cc/d/isd-overview)
+There's another visualization app works on pigsty: ISD : noaa weather data visualization: [github.com/Vonng/isd](https://github.com/Vonng/isd), [Demo](https://demo.pigsty.io/ui/d/isd-overview)

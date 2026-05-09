@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*- #
+# License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
+
 __author__ = 'Vonng (rh@vonng.com)'
 
 # A Wrapper for psycopg2
@@ -202,7 +205,7 @@ class PSQL(object):
         '''
         columns = []
         values = []
-        for column, value in json_data.iteritems():
+        for column, value in json_data.items():
             columns.append(column)
             values.append(value)
         sql = self.insert_sql(table, columns)

@@ -6,8 +6,8 @@
 # Ctime     :   2022-05-22
 # Mtime     :   2022-05-22
 # Path      :   bin/inventory_cmdb
-# Author    :   Ruohang Feng (rh@vonng.com)
-# License   :   AGPLv3
+# License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 #==============================================================#
 import os, sys, re, csv, datetime
 

@@ -7,8 +7,8 @@ set -euo pipefail
 # Mtime     :   2022-12-03
 # Path      :   bin/svg
 # Deps      :   ansible-playbook-grapher, graphviz
-# Author    :   Ruohang Feng (rh@vonng.com)
-# License   :   AGPLv3
+# License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 #==============================================================#
 PROG_NAME="$(basename $0)"
 PROG_DIR="$(cd $(dirname $0) && pwd)"
@@ -22,7 +22,7 @@ mkdir -p ${SVG_DIR}
 
 
 # 4 major construct playbooks
-ansible-playbook-grapher install.yml -o ${SVG_DIR}/install
+ansible-playbook-grapher deploy.yml  -o ${SVG_DIR}/deploy
 ansible-playbook-grapher node.yml    -o ${SVG_DIR}/node
 ansible-playbook-grapher infra.yml   -o ${SVG_DIR}/infra
 ansible-playbook-grapher pgsql.yml   -o ${SVG_DIR}/pgsql

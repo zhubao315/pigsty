@@ -4,10 +4,12 @@
 # File      :   infra.yml
 # Desc      :   init pigsty infrastructure on infra nodes
 # Ctime     :   2021-01-19
-# Mtime     :   2023-02-20
+# Mtime     :   2025-12-25
 # Path      :   infra.yml
-# Author    :   Ruohang Feng (rh@vonng.com)
-# License   :   AGPLv3
+# Docs      :   https://pigsty.io/docs/infra/playbook
+# License1  :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# License2  :   Apache-2.0 for Grafana related stuff
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 #==============================================================#
 
 
@@ -15,7 +17,7 @@
 # create CA on files/pki/ca @ localhost                     [ca]
 #--------------------------------------------------------------#
 - name: CA
-  become: yes
+  become: true
   hosts: localhost
   gather_facts: no
   tags: ca
@@ -26,7 +28,7 @@
 # install module `INFRA` and `NODE` on infra nodes
 #--------------------------------------------------------------#
 - name: INFRA
-  become: yes
+  become: true
   hosts: infra
   gather_facts: no
   roles:
@@ -40,7 +42,7 @@
     # infra
     - { role: infra          ,tags: infra      }  # setup infra components
     # node-monitor
-    - { role: node_monitor   ,tags: monitor    }  # init node exporter & promtail
+    - { role: node_monitor   ,tags: monitor    }  # init node exporter & vector
 
 
 #--------------------------------------------------------------#
@@ -75,21 +77,28 @@
 #   - node_data, node_admin, node_timezone, node_ntp, node_crontab, node_vip
 #   - haproxy_install, haproxy_config, haproxy_launch, haproxy_reload
 #   - docker_install, docker_admin, docker_config, docker_launch, docker_image
-#   - haproxy_register, node_exporter, node_register, promtail
+#   - haproxy_register, node_exporter, node_register, vector
 #
 # infra         : setup infra components
-#   - infra_env      : env_dir, env_pg, env_var
-#   - infra_pkg      : infra_pkg_yum, infra_pkg_pip
+#   - infra_user     : create infra user & group
+#   - infra_dir      : infra_dir_data, infra_dir_link, infra_dir_create
+#   - infra_env      : env_patroni, env_pg, env_pgadmin, env_var
+#   - infra_pkg      : install infra packages
 #   - infra_user     : setup infra os user group
 #   - infra_cert     : issue cert for infra components
 #   - dns            : dns_config, dns_record, dns_launch
-#   - nginx          : nginx_config, nginx_cert, nginx_static, nginx_launch, nginx_exporter
-#   - prometheus     : prometheus_clean, prometheus_dir, prometheus_config, prometheus_launch, prometheus_reload
+#   - nginx          : nginx_config, nginx_cert, nginx_static, nginx_launch, nginx_certbot, nginx_reload, nginx_exporter
+#   - victoria       : setup victoria stack
+#     - vmetrics       : vmetrics_clean, vmetrics_dir, vmetrics_config, vmetrics_launch, vmetrics_reload
+#     - vlogs          : vlogs_clean, vlogs_dir, vlogs_config, vlogs_launch
+#     - vtraces        : vtraces_clean, vtraces_dir, vtraces_config, vtraces_launch
+#     - vmalert        : vmalert_config, vmalert_launch, vmalert_reload
 #   - alertmanager   : alertmanager_config, alertmanager_launch
-#   - pushgateway    : pushgateway_config, pushgateway_launch
 #   - blackbox       : blackbox_config, blackbox_launch
-#   - grafana        : grafana_clean, grafana_config, grafana_plugin, grafana_launch, grafana_provision
-#   - loki           : loki clean, loki_dir, loki_config, loki_launch
-#   - infra_register : register infra components to prometheus
+#   - grafana        : grafana_clean, grafana_config, grafana_launch, grafana_provision
+#   - infra_register : register infra components to victoria stack
+#     - add_metrics    : register infra as victoria monitor targets
+#     - add_logs       : register infra as vector logging source
+#     - add_ds         : register infra victoria stack as grafana datasource
 #--------------------------------------------------------------#
 ...

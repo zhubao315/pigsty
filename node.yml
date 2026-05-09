@@ -4,14 +4,15 @@
 # File      :   node.yml
 # Desc      :   init node for pigsty
 # Ctime     :   2020-05-12
-# Mtime     :   2023-02-20
+# Mtime     :   2026-01-20
 # Path      :   node.yml
-# Author    :   Ruohang Feng (rh@vonng.com)
-# License   :   AGPLv3
+# Docs      :   https://pigsty.io/docs/node/playbook/#nodeyml
+# License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 #==============================================================#
 - name: NODE
   hosts: all
-  become: yes
+  become: true
   gather_facts: no
   roles:
     - { role: node_id       , tags: id       }  # get node identity (always)
@@ -71,11 +72,13 @@
 # node_ca       : add & trust ca certificate
 # node_repo     : add upstream repo
 # node_pkg      : install yum packages
+# node_uv       : setup uv python venv
 # node_feature  : setup numa, grub, static network
 # node_kernel   : enable kernel modules
 # node_tune     : setup tuned profile
 # node_sysctl   : setup additional sysctl parameters
 # node_profile  : write /etc/profile.d/node.sh
+# node_alias    : write /etc/profile.d/node.alias.sh
 # node_ulimit   : setup resource limits
 # node_data     : setup main data dir
 # node_admin    : setup admin user and ssh key
@@ -92,7 +95,7 @@
 #   - haproxy_config
 #   - haproxy_launch
 #   - haproxy_reload
-# monitor       : setup node_exporter & promtail for metrics & logs
+# monitor       : setup node_exporter & vector for metrics & logs
 #   - haproxy_register
 #   - vip_dns
 #   - node_exporter
@@ -102,10 +105,11 @@
 #     - vip_exporter_config
 #     - vip_exporter_launch
 #   - node_register
-#   - promtail
-#     - promtail_clean
-#     - promtail_config
-#     - promtail_install
-#     - promtail_launch
+#     - add_metrics
+#     - add_logs
+#   - vector
+#     - vector_clean
+#     - vector_config
+#     - vector_launch
 #---------------------------------------------------------------
 ...

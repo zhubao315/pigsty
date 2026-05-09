@@ -13,7 +13,7 @@ node_id_from_pg: true             # use postgres identity as node identity if ap
 #-----------------------------------------------------------------
 node_write_etc_hosts: true        # modify `/etc/hosts` on target node?
 node_default_etc_hosts:           # static dns records in `/etc/hosts`
-  - "${admin_ip} h.pigsty a.pigsty p.pigsty g.pigsty"
+  - "${admin_ip} i.pigsty"
 node_etc_hosts: []                # extra static dns records in `/etc/hosts`
 node_dns_method: add              # how to handle dns servers: add,none,overwrite
 node_dns_servers: ['${admin_ip}'] # dynamic nameserver in `/etc/resolv.conf`
@@ -25,26 +25,41 @@ node_dns_options:                 # dns resolv options in `/etc/resolv.conf`
 #-----------------------------------------------------------------
 node_repo_modules: local          # upstream repo to be added on node, local by default
 node_repo_remove: true            # remove existing repo on node?
-node_packages: [ ]                # packages to be installed current nodes
-node_default_packages:            # default packages to be installed on all nodes
-  - lz4,unzip,bzip2,zlib,yum,pv,jq,git,ncdu,make,patch,bash,lsof,wget,uuid,tuned,nvme-cli,numactl,grubby,sysstat,iotop,htop,rsync,tcpdump,chrony,python3
-  - netcat,socat,ftp,lrzsz,net-tools,ipvsadm,bind-utils,telnet,audit,ca-certificates,openssl,readline,vim-minimal,node_exporter,etcd,haproxy,python3-pip
+node_packages: [openssh-server]   # packages to be installed current nodes with latest version
+#node_default_packages: []        # default packages to be installed on infra nodes
+node_uv_env: /data/venv           # uv venv path, /data/venv by default, empty to skip
+node_pip_packages: ''             # pip packages to be installed in uv venv
+
+#-----------------------------------------------------------------
+# NODE_SEC
+#-----------------------------------------------------------------
+node_selinux_mode: permissive     # set selinux mode: enforcing,permissive,disabled
+node_firewall_mode: zone          # firewall mode: zone (default), off (disable), none (skip & self-managed)
+node_firewall_intranet:           # which intranet cidr considered as internal network
+  - 10.0.0.0/8
+  - 192.168.0.0/16
+  - 172.16.0.0/12
+node_firewall_public_port:        # expose these ports to public network in (zone, strict) mode
+  - 22                            # enable ssh access
+  - 80                            # enable http access
+  - 443                           # enable https access
 
 #-----------------------------------------------------------------
 # NODE_TUNE
 #-----------------------------------------------------------------
-node_disable_firewall: true       # disable node firewall? true by default
-node_disable_selinux: true        # disable node selinux? true by default
 node_disable_numa: false          # disable node numa, reboot required
 node_disable_swap: false          # disable node swap, use with caution
 node_static_network: true         # preserve dns resolver settings after reboot
 node_disk_prefetch: false         # setup disk prefetch on HDD to increase performance
-node_kernel_modules: [ softdog, br_netfilter, ip_vs, ip_vs_rr, ip_vs_wrr, ip_vs_sh ]
+node_kernel_modules: [ softdog, ip_vs, ip_vs_rr, ip_vs_wrr, ip_vs_sh ] # br_netfilter toa
 node_hugepage_count: 0            # number of 2MB hugepage, take precedence over ratio
 node_hugepage_ratio: 0            # node mem hugepage ratio, 0 disable it by default
 node_overcommit_ratio: 0          # node mem overcommit ratio, 0 disable it by default
 node_tune: oltp                   # node tuned profile: none,oltp,olap,crit,tiny
-node_sysctl_params: { }           # sysctl parameters in k:v format in addition to tuned
+# extra sysctl parameters in k:v format in addition to tuned
+# NOTE: fs.nr_open must be >= LimitNOFILE in systemd units, otherwise some services may fail to start
+node_sysctl_params:               # sysctl parameters in k:v format in addition to tuned
+  fs.nr_open: 8388608
 
 #-----------------------------------------------------------------
 # NODE_ADMIN
@@ -53,9 +68,11 @@ node_data: /data                  # node main data directory, `/data` by default
 node_admin_enabled: true          # create a admin user on target node?
 node_admin_uid: 88                # uid and gid for node admin user
 node_admin_username: dba          # name of node admin user, `dba` by default
+node_admin_sudo: nopass           # admin sudo privilege, all,nopass. nopass by default
 node_admin_ssh_exchange: true     # exchange admin ssh key among node cluster
 node_admin_pk_current: true       # add current user's ssh pk to admin authorized_keys
 node_admin_pk_list: []            # ssh public keys to be added to admin user
+node_aliases: {}                  # extra shell aliases to be added, k:v dict
 
 #-----------------------------------------------------------------
 # NODE_TIME
@@ -76,7 +93,8 @@ vip_enabled: false                # enable vip on this node cluster?
 vip_role: backup                  # optional, `master|backup`, backup by default, use as init role
 vip_preempt: false                # optional, `true/false`, false by default, enable vip preemption
 vip_interface: eth0               # node vip network interface to listen, `eth0` by default
-#vip_dns_suffix: ''               # node vip dns name suffix, empty string by default
+vip_dns_suffix: ''                # node vip dns name suffix, empty string by default
+vip_auth_pass: ''                 # vrrp auth password, empty to use '<cls>-<vrid>' as default
 #vip_exporter_port: 9650          # keepalived exporter listen port, 9650 by default
 
 #-----------------------------------------------------------------
@@ -92,30 +110,13 @@ proxy_env:                        # global proxy env when downloading packages
 # NGINX (Reference)
 #-----------------------------------------------------------------
 nginx_enabled: true               # enable nginx on this infra node?
-nginx_home: /www                  # default nginx content home dir
+nginx_home: /www                  # nginx content dir, `/www` by default (soft link to nginx_data)
+nginx_data: /data/nginx           # nginx actual data dir, /data/nginx by default
 #-----------------------------------------------------------------
 # REPO (Reference)
 #-----------------------------------------------------------------
 repo_name: pigsty                 # repo name, pigsty by default
-repo_upstream:                    # where to download
-  - { name: pigsty-local   ,description: 'Pigsty Local'      ,module: local ,releases: [7,8,9] ,baseurl: { default: 'http://${admin_ip}/pigsty'  }} # used by intranet nodes
-  - { name: pigsty-infra   ,description: 'Pigsty INFRA'      ,module: infra ,releases: [7,8,9] ,baseurl: { default: 'https://repo.pigsty.io/rpm/infra/$basearch' ,china: 'https://repo.pigsty.cc/rpm/infra/$basearch' }}
-  - { name: pigsty-pgsql   ,description: 'Pigsty PGSQL'      ,module: pgsql ,releases: [7,8,9] ,baseurl: { default: 'https://repo.pigsty.io/rpm/pgsql/el$releasever.$basearch' ,china: 'https://repo.pigsty.cc/rpm/pgsql/el$releasever.$basearch' }}
-  - { name: nginx          ,description: 'Nginx Repo'        ,module: infra ,releases: [7,8,9] ,baseurl: { default: 'https://nginx.org/packages/centos/$releasever/$basearch/' }}
-  - { name: docker-ce      ,description: 'Docker CE'         ,module: infra ,releases: [7,8,9] ,baseurl: { default: 'https://download.docker.com/linux/centos/$releasever/$basearch/stable'        ,china: 'https://mirrors.aliyun.com/docker-ce/linux/centos/$releasever/$basearch/stable'  ,europe: 'https://mirrors.xtom.de/docker-ce/linux/centos/$releasever/$basearch/stable' }}
-  - { name: baseos         ,description: 'EL 8+ BaseOS'      ,module: node  ,releases: [  8,9] ,baseurl: { default: 'https://dl.rockylinux.org/pub/rocky/$releasever/BaseOS/$basearch/os/'         ,china: 'https://mirrors.aliyun.com/rockylinux/$releasever/BaseOS/$basearch/os/'          ,europe: 'https://mirrors.xtom.de/rocky/$releasever/BaseOS/$basearch/os/'     }}
-  - { name: appstream      ,description: 'EL 8+ AppStream'   ,module: node  ,releases: [  8,9] ,baseurl: { default: 'https://dl.rockylinux.org/pub/rocky/$releasever/AppStream/$basearch/os/'      ,china: 'https://mirrors.aliyun.com/rockylinux/$releasever/AppStream/$basearch/os/'       ,europe: 'https://mirrors.xtom.de/rocky/$releasever/AppStream/$basearch/os/'  }}
-  - { name: extras         ,description: 'EL 8+ Extras'      ,module: node  ,releases: [  8,9] ,baseurl: { default: 'https://dl.rockylinux.org/pub/rocky/$releasever/extras/$basearch/os/'         ,china: 'https://mirrors.aliyun.com/rockylinux/$releasever/extras/$basearch/os/'          ,europe: 'https://mirrors.xtom.de/rocky/$releasever/extras/$basearch/os/'     }}
-  - { name: powertools     ,description: 'EL 8 PowerTools'   ,module: node  ,releases: [  8  ] ,baseurl: { default: 'https://dl.rockylinux.org/pub/rocky/$releasever/PowerTools/$basearch/os/'     ,china: 'https://mirrors.aliyun.com/rockylinux/$releasever/PowerTools/$basearch/os/'      ,europe: 'https://mirrors.xtom.de/rocky/$releasever/PowerTools/$basearch/os/' }}
-  - { name: crb            ,description: 'EL 9 CRB'          ,module: node  ,releases: [    9] ,baseurl: { default: 'https://dl.rockylinux.org/pub/rocky/$releasever/CRB/$basearch/os/'            ,china: 'https://mirrors.aliyun.com/rockylinux/$releasever/CRB/$basearch/os/'             ,europe: 'https://mirrors.xtom.de/rocky/$releasever/CRB/$basearch/os/'        }}
-  - { name: epel           ,description: 'EL 8+ EPEL'        ,module: node  ,releases: [  8,9] ,baseurl: { default: 'http://download.fedoraproject.org/pub/epel/$releasever/Everything/$basearch/' ,china: 'https://mirrors.tuna.tsinghua.edu.cn/epel/$releasever/Everything/$basearch/'     ,europe: 'https://mirrors.xtom.de/epel/$releasever/Everything/$basearch/'     }}
-  - { name: pgdg-common    ,description: 'PostgreSQL Common' ,module: pgsql ,releases: [7,8,9] ,baseurl: { default: 'https://download.postgresql.org/pub/repos/yum/common/redhat/rhel-$releasever-$basearch' ,china: 'https://mirrors.tuna.tsinghua.edu.cn/postgresql/repos/yum/common/redhat/rhel-$releasever-$basearch' , europe: 'https://mirrors.xtom.de/postgresql/repos/yum/common/redhat/rhel-$releasever-$basearch' }}
-  - { name: pgdg-extras    ,description: 'PostgreSQL Extra'  ,module: pgsql ,releases: [7,8,9] ,baseurl: { default: 'https://download.postgresql.org/pub/repos/yum/common/pgdg-rhel$releasever-extras/redhat/rhel-$releasever-$basearch' ,china: 'https://mirrors.tuna.tsinghua.edu.cn/postgresql/repos/yum/common/pgdg-rhel$releasever-extras/redhat/rhel-$releasever-$basearch' , europe: 'https://mirrors.xtom.de/postgresql/repos/yum/common/pgdg-rhel$releasever-extras/redhat/rhel-$releasever-$basearch' }}
-  - { name: pgdg-el8fix    ,description: 'PostgreSQL EL8FIX' ,module: pgsql ,releases: [  8  ] ,baseurl: { default: 'https://download.postgresql.org/pub/repos/yum/common/pgdg-centos8-sysupdates/redhat/rhel-8-x86_64/' ,china: 'https://mirrors.tuna.tsinghua.edu.cn/postgresql/repos/yum/common/pgdg-centos8-sysupdates/redhat/rhel-8-x86_64/' , europe: 'https://mirrors.xtom.de/postgresql/repos/yum/common/pgdg-centos8-sysupdates/redhat/rhel-8-x86_64/' } }
-  - { name: pgdg-el9fix    ,description: 'PostgreSQL EL9FIX' ,module: pgsql ,releases: [    9] ,baseurl: { default: 'https://download.postgresql.org/pub/repos/yum/common/pgdg-rocky9-sysupdates/redhat/rhel-9-x86_64/'  ,china: 'https://mirrors.tuna.tsinghua.edu.cn/postgresql/repos/yum/common/pgdg-rocky9-sysupdates/redhat/rhel-9-x86_64/' , europe: 'https://mirrors.xtom.de/postgresql/repos/yum/common/pgdg-rocky9-sysupdates/redhat/rhel-9-x86_64/' }}
-  - { name: pgdg16         ,description: 'PostgreSQL 16'     ,module: pgsql ,releases: [  8,9] ,baseurl: { default: 'https://download.postgresql.org/pub/repos/yum/16/redhat/rhel-$releasever-$basearch' ,china: 'https://mirrors.tuna.tsinghua.edu.cn/postgresql/repos/yum/16/redhat/rhel-$releasever-$basearch' ,europe: 'https://mirrors.xtom.de/postgresql/repos/yum/16/redhat/rhel-$releasever-$basearch' }}
-  - { name: timescaledb    ,description: 'TimescaleDB'       ,module: pgsql ,releases: [7,8,9] ,baseurl: { default: 'https://packagecloud.io/timescale/timescaledb/el/$releasever/$basearch'  }}
-  #- { name: pgdg16-nonfree ,description: 'PostgreSQL 16+'    ,module: pgsql ,releases: [  8,9] ,baseurl: { default: 'https://download.postgresql.org/pub/repos/yum/non-free/16/redhat/rhel-$releasever-$basearch' ,china: 'https://mirrors.tuna.tsinghua.edu.cn/postgresql/repos/yum/non-free/16/redhat/rhel-$releasever-$basearch' ,europe: 'https://mirrors.xtom.de/postgresql/repos/yum/non-free/16/redhat/rhel-$releasever-$basearch' }}
+#repo_upstream: []                # this default vault is pick from repo_upstream_default according to `os_package`
 #-----------------------------------------------------------------
 # CA (Reference)
 #-----------------------------------------------------------------

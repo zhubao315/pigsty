@@ -1,10 +1,20 @@
 ---
+#==============================================================#
+# File      :   grafana.yml
+# Desc      :   init grafana on infra nodes
+# Docs      :   https://pigsty.io/docs/infra/
+# License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
+#==============================================================#
+
 #--------------------------------------------------------------#
 # Install Grafana                              [grafana_install]
 #--------------------------------------------------------------#
 #- name: make sure grafana installed
 #  tags: grafana_install
-#  package: name=grafana state=present
+#  package: name={{ item }} state=present
+#  with_items: [ grafana, grafana-plugins ]
+
 
 #--------------------------------------------------------------#
 # Cleanup Grafana                                [grafana_clean]
@@ -36,74 +46,25 @@
 #--------------------------------------------------------------#
 - name: make grafana directories
   tags: grafana_dir
-  file: path={{ item }} state=directory owner=grafana group=root mode=0775
+  file: path={{ item }} state=directory owner=grafana group=grafana mode=755
   with_items:
     - /etc/grafana/                          # grafana config dir
     - /etc/dashboards                        # grafana dashboard dir to be provisioned
     - /etc/grafana/provisioning/dashboards   # dashboard provisioner config dir
     - /etc/grafana/provisioning/datasources  # datasource provisioner config dir
+    - /var/lib/grafana/plugins               # grafana plugins dir
 
 
 #--------------------------------------------------------------#
 # Config Grafana                                [grafana_config]
 #--------------------------------------------------------------#
-- name: config grafana
+- name: render provisioning datasources
   tags: grafana_config
-  block:
-
-    # default datasources are registered in grafana.py since grafana 9.4 has a bug
-    - name: render provisioning datasources
-      template: src=grafana/datasource.yml.j2 dest=/etc/grafana/provisioning/datasources/pigsty.yml owner=grafana group=grafana
-
-    - name: render /etc/grafana/grafana.ini
-      template: src=grafana/grafana.ini.j2 dest=/etc/grafana/grafana.ini owner=grafana group=grafana
-
-    - name: render provisioning dashboards
-      template: src=grafana/dashboard.yml.j2 dest=/etc/grafana/provisioning/dashboards/pigsty.yml owner=grafana group=grafana
-
-    - name: customize grafana logo
-      tags: grafana_logo
-      when: grafana_customize_logo is defined and grafana_customize_logo != ''
-      copy: src={{ grafana_customize_logo }} dest=/usr/share/grafana/public/img/grafana_icon.svg
-
-
-#--------------------------------------------------------------#
-# Grafana Plugins                               [grafana_plugin]
-#--------------------------------------------------------------#
-- name: install grafana plugins
-  tags: grafana_plugin
-  when: grafana_enabled|bool
-  ignore_errors: true  # since plugins are not so critical
-  block:
-
-    - name: check grafana plugin cache exists
-      stat: path={{ grafana_plugin_cache }}
-      register: grafana_plugins_cache
-
-    # use tarball if cache exists
-    - name: provision grafana plugins via cache if exists
-      when: grafana_plugins_cache.stat.exists
-      vars:
-        grafana_plugin_path: "{{ nginx_home }}/{{ repo_name }}/plugins.tgz"
-        grafana_chart_path: "{{ nginx_home }}/{{ repo_name }}/chart.tgz"
-      shell: |
-        #!/bin/bash
-        if [[ -a "{{ grafana_plugin_path }}" ]]; then
-            rm -rf /var/lib/grafana/plugins && tar -xf "{{ grafana_plugin_path }}" -C /var/lib/grafana
-        fi
-        chown -R grafana /var/lib/grafana
-        if [[ -a "{{ grafana_chart_path }}" ]]; then
-            rm -rf /usr/share/grafana/public/chart && tar -xf "{{ grafana_chart_path }}" -C /usr/share/grafana/public/
-        fi
-      args: { executable: /bin/bash }
-
-    # download from internet if cache not exists
-    - name: download grafana plugins via internet
-      when: not grafana_plugins_cache.stat.exists
-      ignore_errors: true
-      environment: "{{ proxy_env | default({}) }}"
-      grafana_plugin: name={{ item }}
-      with_items: "{{ grafana_plugin_list  }}"
+  template: src={{ item.src }} dest={{ item.dest }} owner=grafana group=grafana
+  with_items:
+    - { src: grafana/grafana.ini.j2    ,dest: /etc/grafana/grafana.ini }
+    - { src: grafana/datasource.yml.j2 ,dest: /etc/grafana/provisioning/datasources/pigsty.yml }
+    - { src: grafana/dashboard.yml.j2  ,dest: /etc/grafana/provisioning/dashboards/pigsty.yml  }
 
 
 #--------------------------------------------------------------#
@@ -115,9 +76,10 @@
   when: grafana_enabled|bool
   block:
     - name: launch grafana systemd service
+      throttle: "{% if grafana_pgurl != '' %}1{% else %}5{% endif %}"
       systemd: name=grafana-server state=restarted enabled=yes daemon_reload=yes
     - name: wait for grafana service online
-      wait_for: host=127.0.0.1 port=3000 state=started
+      wait_for: host=127.0.0.1 port={{ grafana_port|default(3000) }} state=started
 
 
 #--------------------------------------------------------------#
@@ -131,29 +93,26 @@
     # sync files/grafana @ local -> /etc/dashboards @ infra
     - name: sync grafana dashboards
       tags: dashboard_sync
-      copy: src=grafana/ dest=/etc/pigsty/dashboards/
+      copy: src=grafana/ dest=/infra/dashboards/
 
     - name: provisioning grafana with grafana.py
-      when: inventory_hostname in groups["infra"]
+      when: inventory_hostname in groups["infra"]|default([])
+      throttle: "{% if grafana_pgurl != '' %}1{% else %}5{% endif %}"
       tags: dashboard_init
       ignore_errors: true
       vars:
-        endpoint: "{{ 'http://' +  infra_portal.grafana.endpoint|replace('${admin_ip}', admin_ip ) }}"
+        endpoint: "http://127.0.0.1:{{ grafana_port|default(3000) }}/ui"
         username: "{{ grafana_admin_username|default('admin') }}"
         password: "{{ grafana_admin_password|default('pigsty') }}"
-        portals: "{% for key,value in infra_portal.items() %}{% if value.domain is defined and value.domain != '' %}{% if not loop.first %},{% endif %}{{ key }}={{ value.domain }}{% endif %}{% endfor %}"
-        use_https: "{% if nginx_sslmode == 'enforce' %}true{% else %}false{% endif %}"
       shell: |
         #!/bin/bash
         export GRAFANA_ENDPOINT={{ endpoint }}
         export GRAFANA_USERNAME={{ username }}
         export GRAFANA_PASSWORD={{ password }}
-        export USE_HTTPS={{ use_https }}
-        export INFRA_PORTAL={{ portals }}
 
         # run provisioning logic
-        cd /etc/pigsty/dashboards/
-        chown -R root:root /etc/pigsty/dashboards/
-        /bin/python3 /etc/pigsty/dashboards/grafana.py init /etc/pigsty/dashboards/
+        cd /infra/dashboards/
+        chown -R root:root /infra/dashboards/
+        /bin/python3 /infra/dashboards/grafana.py init /infra/dashboards/
       args: { executable: /bin/bash }
 ...

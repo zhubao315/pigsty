@@ -1,13 +1,15 @@
 ---
 #-----------------------------------------------------------------
-# PROMETHEUS (Reference)
+# VECTOR (Reference)
 #-----------------------------------------------------------------
-prometheus_sd_dir: /etc/prometheus/targets # prometheus file service discovery directory
+vector_enabled: true              # enable vector log collector?
+vector_clean: true                # purge vector data dir during node_remove?
+vector_data: /data/vector         # vector data dir, /data/vector by default
+
 #-----------------------------------------------------------------
-# PROMTAIL (Reference)
+# NODE (Reference)
 #-----------------------------------------------------------------
-promtail_enabled: true            # enable promtail logging collector?
-promtail_positions: /var/log/positions.yaml   # position status for promtail
+node_crontab_overwrite: true      # overwrite or append to `/etc/crontab`?
 #-----------------------------------------------------------------
 # NODE_VIP (Reference)
 #-----------------------------------------------------------------

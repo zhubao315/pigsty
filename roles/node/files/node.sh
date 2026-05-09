@@ -3,8 +3,6 @@
 # Environment
 export EDITOR="vi"
 export PAGER="less"
-export LANG="en_US.UTF-8"
-export LC_ALL="en_US.UTF-8"
 #--------------------------------------------------------------#
 # if bash is used, set shopt and prompt
 if [ -n "$BASH_VERSION" ]; then
@@ -43,13 +41,23 @@ fi
 #--------------------------------------------------------------#
 # aliases & functions
 alias c="clear"
-alias p="psql"
+alias p="pig"
+alias pp="psql"
 alias q="exit"
 alias j="jobs"
 alias k="kubectl"
 alias h="history"
 alias m="mcli"
 alias mc="mcli"
+alias d="docker"
+alias dc="docker compose"
+alias x="claude"
+alias xx="IS_SANDBOX=1 claude --dangerously-skip-permissions"
+alias oc="opencode"
+alias gc='git checkout'
+alias gst="git status"
+alias gci="git commit"
+alias gpm='git push origin main'
 function v() {
 	[ $# -eq 0 ] && vi . || vi $@
 }
@@ -63,20 +71,10 @@ alias sd="sudo su - dba"
 alias sa="sudo su - root"
 alias sp="sudo su - postgres"
 alias adm="sudo su - admin"
-alias pp="sudo su - postgres"
-alias s="systemctl"
-alias st="sudo systemctl status "
-alias sr="sudo systemctl restart  "
-alias ssdr="sudo systemctl daemon-reload"
-alias d="docker"
-alias dc="docker compose"
-alias di="docker images"
-alias dp="docker ps -a"
 alias vl="sudo cat /var/log/messages"
-alias je="journalctl -xe"
-alias ju="journalctl -u"
 alias ntps="sudo chronyc -a makestep"
 alias node-mt="curl -sL localhost:9100/metrics | grep -v '#' | grep node_"
+alias vec-mt="curl -sL localhost:9598/metrics | grep -v '#' | grep vector_"
 #--------------------------------------------------------------#
 # ls corlor
 [ ls --color ] >/dev/null 2>&1 && colorflag="--color" || colorflag="-G"
@@ -102,9 +100,6 @@ alias now='date +"DATE: %Y-%m-%d  TIME: %H:%M:%S  EPOCH: %s"'
 alias today='date +"%Y%m%d "'
 alias suod='sudo '
 alias map="xargs -n1"
-alias gst="git status"
-alias gci="git commit"
-alias gp="git pull"
 alias yaml2json='python -c "import yaml,json,sys; json.dump(yaml.safe_load(sys.stdin.read()), sys.stdout, indent=4)"'
 alias json2yaml='python -c "import yaml,json,sys; yaml.safe_dump(json.load(sys.stdin), sys.stdout, indent=4)"'
 alias urlenc='python -c "import sys, urllib as ul; print(ul.quote(sys.argv[1]));"'
@@ -143,4 +138,22 @@ function log_error() { printf "[${__CR}FAIL${__CN}] ${__CR}$*${__CN}\n";   }
 function log_debug() { printf "[${__CB}HINT${__CN}] ${__CB}$*${__CN}\n"; }
 function log_input() { printf "[${__CM} IN ${__CN}] ${__CM}$*\n=> ${__CN}"; }
 function log_hint()  { printf "${__CB}$*${__CN}"; }
+#--------------------------------------------------------------#
+# systemctl
+alias s="systemctl"
+alias st="sudo systemctl status "
+alias sr="sudo systemctl restart  "
+alias ssdr="sudo systemctl daemon-reload"
+
+_pigsty_unit_completion() {
+  local cur
+  cur="${COMP_WORDS[COMP_CWORD]}"
+  COMPREPLY=( $(compgen -W "$(systemctl list-units --no-legend --no-pager 2>/dev/null | awk '{print $1}')" -- "$cur") )
+}
+complete -F _pigsty_unit_completion s st sr ju
+#--------------------------------------------------------------#
+# journalctl
+alias je="journalctl -xe"
+alias ju="journalctl -u"
 #==============================================================#
+# vim:ts=2:sw=2

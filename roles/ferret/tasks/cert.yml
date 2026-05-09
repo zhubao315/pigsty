@@ -4,8 +4,10 @@
 #--------------------------------------------------------------#
 - name: generate mongo server certs
   tags: mongo_cert_issue
-  become: no
-  delegate_to: localhost
+  become: false
+  connection: local
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
   block:
 
     - name: generate mongo private key
@@ -22,23 +24,17 @@
         common_name: "{{ mongo_instance }}"
         organization_name: pigsty
         organizational_unit_name: mongo
-        force: true
-        subject_alt_name:
-          - IP:127.0.0.1
-          - DNS:localhost
-          - "IP:{{ inventory_hostname }}"
-          - "DNS:{{ mongo_instance }}"
-          - "DNS:{{ nodename|default('') }}"
+        subject_alt_name: "{{ ['IP:127.0.0.1', 'DNS:localhost', 'IP:' ~ inventory_hostname, 'DNS:' ~ mongo_instance] + (['DNS:' ~ nodename] if nodename is defined and nodename != '' else []) }}"
 
     - name: issue mongo server certificate
       connection: local
       openssl_certificate:
         path: "files/pki/mongo/{{ mongo_instance }}.crt"
         csr_path: "files/pki/csr/{{ mongo_instance }}.csr"
+        provider: ownca
         ownca_path: files/pki/ca/ca.crt
         ownca_privatekey_path: files/pki/ca/ca.key
-        provider: ownca
-        selfsigned_not_after: "+{{ cert_validity }}"
+        ownca_not_after: "+{{ cert_validity }}"
         mode: 0644
 
 
@@ -47,7 +43,7 @@
 #--------------------------------------------------------------#
 - name: copy mongo certs
   tags: mongo_cert_copy
-  become: yes
+  become: true
   block:
     - name: copy ca file
       copy: src="files/pki/ca/ca.crt" dest="/var/lib/mongod/ca.crt" owner=mongod mode=0644

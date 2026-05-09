@@ -1,13 +1,14 @@
-# pigsty building environment with 4 Deb nodes: Debian11 Debian12 Ubuntu20 Ubuntu22
+# deb: pigsty current debian/ubuntu Cloud Image building environment templates
 
 Specs = [
 
-  # Debian 11/12
-  { "name" => "debian11"      , "ip" => "10.10.10.11"   , "cpu" => "16"    , "mem" => "32768"    , "image" =>  "generic/debian11"   },
-  { "name" => "debian12"      , "ip" => "10.10.10.12"   , "cpu" => "16"    , "mem" => "32768"    , "image" =>  "generic/debian12"   },
+  # Debian 12 / 13
+  { "name" => "d12",    "ip" => "10.10.10.12",  "cpu" => "2",  "mem" => "2048",  "image" =>  "cloud-image/debian-12"  },
+  { "name" => "d13",    "ip" => "10.10.10.13",  "cpu" => "2",  "mem" => "2048",  "image" =>  "cloud-image/debian-13"  },
 
-  # Ubuntu 20.04/22.04
-  { "name" => "ubuntu20"      , "ip" => "10.10.10.20"   , "cpu" => "16"    , "mem" => "32768"    , "image" =>  "generic/ubuntu2004" },
-  { "name" => "ubuntu22"      , "ip" => "10.10.10.22"   , "cpu" => "16"    , "mem" => "32768"    , "image" =>  "generic/ubuntu2204" },
+  # Ubuntu 22.04 / 24.04 / 26.04
+  { "name" => "u22",    "ip" => "10.10.10.22",  "cpu" => "2",  "mem" => "2048",  "image" =>  "cloud-image/ubuntu-22.04" },
+  { "name" => "u24",    "ip" => "10.10.10.24",  "cpu" => "2",  "mem" => "2048",  "image" =>  "cloud-image/ubuntu-24.04" },
+  { "name" => "u26",    "ip" => "10.10.10.26",  "cpu" => "2",  "mem" => "2048",  "image" =>  "cloud-image/ubuntu-26.04" },
 
 ]

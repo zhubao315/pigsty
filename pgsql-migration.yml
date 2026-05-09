@@ -6,14 +6,15 @@
 # Ctime     :   2020-09-07
 # Mtime     :   2023-01-06
 # Path      :   pgsql-migration.yml
-# Author    :   Ruohang Feng (rh@vonng.com)
-# License   :   AGPLv3
+# Docs      :   https://pigsty.io/docs/pgsql/playbook
+# License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 #==============================================================#
 - name: PGSQL MIGRATION
-  become: no
+  become: false
   hosts: localhost     # run on localhost or infra(admin nodes)
   gather_facts: no
-  ignore_errors: yes
+  ignore_errors: true
   roles: [ { role: pg_migration } ]
 
 

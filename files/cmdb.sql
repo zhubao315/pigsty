@@ -2,10 +2,9 @@
 -- # File      :   cmdb.sql
 -- # Desc      :   Pigsty CMDB baseline
 -- # Ctime     :   2021-04-21
--- # Mtime     :   2023-01-07
--- # License   :   AGPLv3
--- # Author    :   Ruohang Feng (rh@vonng.com)
--- # License   :   AGPLv3
+-- # Mtime     :   2026-01-25
+-- # License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+-- # Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 -- ######################################################################
 
 
@@ -28,6 +27,12 @@ COMMENT ON TYPE pigsty.job_status IS 'pigsty job status';
 
 CREATE TYPE pigsty.var_level AS ENUM ('default', 'global', 'group', 'host', 'ins', 'arg');
 COMMENT ON TYPE pigsty.var_level IS 'pigsty parameters level';
+
+CREATE TYPE pigsty.db_state AS ENUM ('create', 'recreate', 'absent');
+COMMENT ON TYPE pigsty.db_state IS 'postgres database lifecycle state';
+
+CREATE TYPE pigsty.user_state AS ENUM ('create', 'absent');
+COMMENT ON TYPE pigsty.user_state IS 'postgres user lifecycle state';
 
 
 --===========================================================--
@@ -96,6 +101,21 @@ COMMENT ON COLUMN pigsty.default_var.type     IS 'param type';
 COMMENT ON COLUMN pigsty.default_var.level    IS 'param level: G/C/N/I/A';
 COMMENT ON COLUMN pigsty.default_var.summary  IS 'param short description';
 COMMENT ON COLUMN pigsty.default_var.detail   IS 'param long description';
+
+
+--===========================================================--
+--                      package_map                          --
+--===========================================================--
+-- OS-specific package alias mapping (loaded from node_id/vars)
+
+CREATE TABLE IF NOT EXISTS pigsty.package_map
+(
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+COMMENT ON TABLE pigsty.package_map IS 'OS-specific package alias mapping';
+COMMENT ON COLUMN pigsty.package_map.key IS 'package alias name';
+COMMENT ON COLUMN pigsty.package_map.value IS 'actual package list';
 
 
 --===========================================================--
@@ -352,7 +372,7 @@ CREATE OR REPLACE VIEW pigsty.pg_service AS
            value ->> 'dest'                 AS dst_port,
            value ->> 'check'                AS check_url,
            value ->> 'selector'             AS selector,
-           value ->> 'selector_backup'      AS selector_backup,
+           value ->> 'backup'               AS selector_backup,
            (value ->> 'maxconn')::INTEGER   AS maxconn,
            (value ->> 'balance')            AS balance,
            (value ->> 'options')            AS options,
@@ -367,12 +387,19 @@ DROP VIEW IF EXISTS pigsty.pg_database;
 CREATE OR REPLACE VIEW pigsty.pg_database AS
     SELECT cls,
            value ->> 'name'                                      AS datname,
+           coalesce((value ->> 'state')::pigsty.db_state, 'create'::pigsty.db_state) AS state,
            value ->> 'owner'                                     AS owner,
            value ->> 'template'                                  AS template,
            value ->> 'encoding'                                  AS encoding,
            value ->> 'locale'                                    AS locale,
            value ->> 'lc_collate'                                AS lc_collate,
            value ->> 'lc_ctype'                                  AS lc_ctype,
+           value ->> 'locale_provider'                           AS locale_provider,
+           value ->> 'icu_locale'                                AS icu_locale,
+           value ->> 'icu_rules'                                 AS icu_rules,
+           value ->> 'builtin_locale'                            AS builtin_locale,
+           coalesce((value ->> 'is_template')::BOOLEAN, false)   AS is_template,
+           (value ->> 'strategy')                                AS strategy,
            coalesce((value ->> 'allowconn')::BOOLEAN, true)      AS allowconn,
            coalesce((value ->> 'revokeconn')::BOOLEAN, false)    AS revokeconn,
            (value ->> 'tablespace')                              AS tablespace,
@@ -382,8 +409,13 @@ CREATE OR REPLACE VIEW pigsty.pg_database AS
            coalesce((value -> 'schemas')::JSONB, '[]'::JSONB)    AS schemas,
            coalesce((value -> 'extensions')::JSONB, '[]'::JSONB) AS extensions,
            coalesce((value -> 'parameters')::JSONB, '{}'::JSONB) AS parameters,
+           (value ->> 'baseline')                                AS baseline,
            (value ->> 'pool_mode')                               AS pool_mode,
+           (value ->> 'pool_size')::INTEGER                      AS pool_size,
+           (value ->> 'pool_size_min')::INTEGER                  AS pool_size_min,
+           (value ->> 'pool_reserve')::INTEGER                   AS pool_reserve,
            (value ->> 'pool_connlimit')::INTEGER                 AS pool_connlimit,
+           (value ->> 'pool_auth_user')                          AS pool_auth_user,
            value                                                 AS database
     FROM pigsty.pg_cluster, jsonb_array_elements(pg_databases);
 COMMENT ON VIEW pigsty.pg_database IS 'pigsty postgres databases definition';
@@ -396,6 +428,7 @@ DROP VIEW IF EXISTS pigsty.pg_users;
 CREATE OR REPLACE VIEW pigsty.pg_users AS
     SELECT cls,
        (u ->> 'name')                                  AS name,
+       coalesce((u ->> 'state')::pigsty.user_state, 'create'::pigsty.user_state) AS state,
        (u ->> 'password')                              AS password,
        starts_with(u ->> 'password', 'md5')            AS is_md5pwd,
        coalesce((u ->> 'login')::BOOLEAN, true)        AS login,
@@ -410,14 +443,14 @@ CREATE OR REPLACE VIEW pigsty.pg_users AS
        (u ->> 'expire_in')::INTEGER                    AS expire_in,
        (u ->> 'expire_at')::DATE                       AS expire_at,
        (u ->> 'comment')                               AS comment,
-       (u -> 'roles')                                  AS roles,
-       (u -> 'parameters')                             AS parameters,
+       (u ->  'roles')                                 AS roles,
+       (u ->  'parameters')                            AS parameters,
        (u ->> 'pool_auth_user')                        AS pool_auth_user,
        (u ->> 'pool_mode')                             AS pool_mode,
        (u ->> 'pool_size')::INTEGER                    AS pool_size,
-       (u ->> 'pool_size_reserve')::INTEGER            AS pool_size_reserve,
        (u ->> 'pool_size_min')::INTEGER                AS pool_size_min,
-       (u ->> 'pool_max_db_conn')::INTEGER             AS pool_max_db_conn,
+       (u ->> 'pool_reserve')::INTEGER                 AS pool_reserve,
+       (u ->> 'pool_connlimit')::INTEGER               AS pool_connlimit,
        u                                               AS "user"
     FROM pigsty.pg_cluster, jsonb_array_elements(pg_users) AS u;
 COMMENT ON VIEW pigsty.pg_users IS 'pigsty postgres users definition';
@@ -470,9 +503,7 @@ SELECT p.key                                                            AS local
        v.vars                                                           AS cls_var
 FROM group_var gv,
      jsonb_each(value) p,
-     (SELECT vars
-      FROM group_config
-      WHERE cls IN (SELECT cls FROM pigsty.group_var WHERE key = 'pg_exporters' LIMIT 1)) v
+     (SELECT vars FROM group_config WHERE cls IN (SELECT cls FROM pigsty.group_var WHERE key = 'pg_exporters' LIMIT 1)) v
 WHERE gv.key = 'pg_exporters';
 COMMENT ON VIEW pigsty.pg_remote IS 'pigsty remote postgres instances';
 
@@ -829,6 +860,7 @@ CREATE TYPE pglog.cmd_tag AS ENUM (
     'LISTEN',
     'LOAD',
     'LOCK TABLE',
+    'LOGIN',
     'MERGE',
     'MOVE',
     'NOTIFY',
@@ -858,7 +890,8 @@ CREATE TYPE pglog.cmd_tag AS ENUM (
     'TRUNCATE TABLE',
     'UNLISTEN',
     'UPDATE',
-    'VACUUM'
+    'VACUUM',
+    'WAIT'
     );
 COMMENT
     ON TYPE pglog.cmd_tag IS 'PostgreSQL Log Command Tag';
@@ -905,6 +938,8 @@ CREATE TYPE pglog.code AS ENUM (
 -- Class 0Z — Diagnostics Exception
     '0Z000', -- 	diagnostics_exception
     '0Z002', -- 	stacked_diagnostics_accessed_without_active_handler
+-- Class 10 — XQuery Error
+    '10608', -- 	invalid_argument_for_xquery
 -- Class 20 — Case Not Found
     '20000', -- 	case_not_found
 -- Class 21 — Cardinality Violation
@@ -1001,6 +1036,7 @@ CREATE TYPE pglog.code AS ENUM (
     '25P01', -- 	no_active_sql_transaction
     '25P02', -- 	in_failed_sql_transaction
     '25P03', -- 	idle_in_transaction_session_timeout
+    '25P04', --     transaction_timeout
 -- Class 26 — Invalid SQL Statement Name
     '26000', -- 	invalid_sql_statement_name
 -- Class 27 — Triggered Data Change Violation
@@ -1124,6 +1160,7 @@ CREATE TYPE pglog.code AS ENUM (
     '58030', -- 	io_error
     '58P01', -- 	undefined_file
     '58P02', -- 	duplicate_file
+    '58P03', --     file_name_too_long
 -- Class 72 — Snapshot Failure
     '72000', -- 	snapshot_too_old
 -- Class F0 — Configuration File Error
@@ -1241,69 +1278,85 @@ TRUNCATE pigsty.default_var;
 INSERT INTO pigsty.default_var VALUES
 
 -- INFRA PARAMETERS
-(101, 'version', '"v2.7.0"', 'INFRA', 'META', 'string', 'G', 'pigsty version string', NULL),
+(101, 'version', '"v4.3.0"', 'INFRA', 'META', 'string', 'G', 'pigsty version string', NULL),
 (102, 'admin_ip', '"10.10.10.10"', 'INFRA', 'META', 'ip', 'G', 'admin node ip address', NULL),
 (103, 'region', '"default"', 'INFRA', 'META', 'enum', 'G', 'upstream mirror region: default,china,europe', NULL),
 (104, 'proxy_env', '{"no_proxy": "localhost,127.0.0.1,10.0.0.0/8,192.168.0.0/16,*.pigsty,*.aliyun.com,mirrors.*,*.myqcloud.com,*.tsinghua.edu.cn"}', 'INFRA', 'META', 'dict', 'G', 'global proxy env when downloading packages', NULL),
-(105, 'ca_method', '"create"', 'INFRA', 'CA', 'enum', 'G', 'create,recreate,copy, create by default', NULL),
-(106, 'ca_cn', '"pigsty-ca"', 'INFRA', 'CA', 'string', 'G', 'ca common name, fixed as pigsty-ca', NULL),
-(107, 'cert_validity', '"7300d"', 'INFRA', 'CA', 'interval', 'G', 'cert validity, 20 years by default', NULL),
-(108, 'infra_seq', NULL, 'INFRA', 'INFRA_ID', 'int', 'I', 'infra node identity, REQUIRED', NULL),
-(109, 'infra_portal', '{"home": {"domain": "h.pigsty"}, "loki": {"endpoint": "${admin_ip}:3100"}, "grafana": {"domain": "g.pigsty", "endpoint": "${admin_ip}:3000", "websocket": true}, "blackbox": {"endpoint": "${admin_ip}:9115"}, "prometheus": {"domain": "p.pigsty", "endpoint": "${admin_ip}:9090"}, "alertmanager": {"domain": "a.pigsty", "endpoint": "${admin_ip}:9093"}}', 'INFRA', 'INFRA_ID', 'dict', 'G', 'infra services exposed via portal', NULL),
+(105, 'language', '"en"', 'INFRA', 'META', 'enum', 'G', 'default language, en by default, could be zh', NULL),
 
-(110, 'repo_enabled', 'true', 'INFRA', 'REPO', 'bool', 'G/I', 'create a yum repo on this infra node?', NULL),
-(111, 'repo_home', '"/www"', 'INFRA', 'REPO', 'path', 'G', 'repo home dir, `/www` by default', NULL),
-(112, 'repo_name', '"pigsty"', 'INFRA', 'REPO', 'string', 'G', 'repo name, pigsty by default', NULL),
-(113, 'repo_endpoint', '"http://${admin_ip}:80"', 'INFRA', 'REPO', 'url', 'G', 'access point to this repo by domain or ip:port', NULL),
-(114, 'repo_remove', 'true', 'INFRA', 'REPO', 'bool', 'G/A', 'remove existing upstream repo', NULL),
-(115, 'repo_modules', '"infra,node,pgsql"', 'INFRA', 'REPO', 'string', 'G/A', 'which repo modules are installed in repo_upstream', NULL),
-(116, 'repo_upstream', '[{"name": "pigsty-local", "module": "local", "baseurl": {"default": "http://${admin_ip}/pigsty"}, "releases": [7, 8, 9], "description": "Pigsty Local"}, {"name": "pigsty-infra", "module": "infra", "baseurl": {"china": "https://repo.pigsty.cc/rpm/infra/$basearch", "default": "https://repo.pigsty.io/rpm/infra/$basearch"}, "releases": [7, 8, 9], "description": "Pigsty INFRA"}, {"name": "pigsty-pgsql", "module": "pgsql", "baseurl": {"china": "https://repo.pigsty.cc/rpm/pgsql/el$releasever.$basearch", "default": "https://repo.pigsty.io/rpm/pgsql/el$releasever.$basearch"}, "releases": [7, 8, 9], "description": "Pigsty PGSQL"}, {"name": "nginx", "module": "infra", "baseurl": {"default": "https://nginx.org/packages/centos/$releasever/$basearch/"}, "releases": [7, 8, 9], "description": "Nginx Repo"}, {"name": "docker-ce", "module": "infra", "baseurl": {"china": "https://mirrors.aliyun.com/docker-ce/linux/centos/$releasever/$basearch/stable", "europe": "https://mirrors.xtom.de/docker-ce/linux/centos/$releasever/$basearch/stable", "default": "https://download.docker.com/linux/centos/$releasever/$basearch/stable"}, "releases": [7, 8, 9], "description": "Docker CE"}, {"name": "baseos", "module": "node", "baseurl": {"china": "https://mirrors.aliyun.com/rockylinux/$releasever/BaseOS/$basearch/os/", "europe": "https://mirrors.xtom.de/rocky/$releasever/BaseOS/$basearch/os/", "default": "https://dl.rockylinux.org/pub/rocky/$releasever/BaseOS/$basearch/os/"}, "releases": [8, 9], "description": "EL 8+ BaseOS"}, {"name": "appstream", "module": "node", "baseurl": {"china": "https://mirrors.aliyun.com/rockylinux/$releasever/AppStream/$basearch/os/", "europe": "https://mirrors.xtom.de/rocky/$releasever/AppStream/$basearch/os/", "default": "https://dl.rockylinux.org/pub/rocky/$releasever/AppStream/$basearch/os/"}, "releases": [8, 9], "description": "EL 8+ AppStream"}, {"name": "extras", "module": "node", "baseurl": {"china": "https://mirrors.aliyun.com/rockylinux/$releasever/extras/$basearch/os/", "europe": "https://mirrors.xtom.de/rocky/$releasever/extras/$basearch/os/", "default": "https://dl.rockylinux.org/pub/rocky/$releasever/extras/$basearch/os/"}, "releases": [8, 9], "description": "EL 8+ Extras"}, {"name": "powertools", "module": "node", "baseurl": {"china": "https://mirrors.aliyun.com/rockylinux/$releasever/PowerTools/$basearch/os/", "europe": "https://mirrors.xtom.de/rocky/$releasever/PowerTools/$basearch/os/", "default": "https://dl.rockylinux.org/pub/rocky/$releasever/PowerTools/$basearch/os/"}, "releases": [8], "description": "EL 8 PowerTools"}, {"name": "crb", "module": "node", "baseurl": {"china": "https://mirrors.aliyun.com/rockylinux/$releasever/CRB/$basearch/os/", "europe": "https://mirrors.xtom.de/rocky/$releasever/CRB/$basearch/os/", "default": "https://dl.rockylinux.org/pub/rocky/$releasever/CRB/$basearch/os/"}, "releases": [9], "description": "EL 9 CRB"}, {"name": "epel", "module": "node", "baseurl": {"china": "https://mirrors.tuna.tsinghua.edu.cn/epel/$releasever/Everything/$basearch/", "europe": "https://mirrors.xtom.de/epel/$releasever/Everything/$basearch/", "default": "http://download.fedoraproject.org/pub/epel/$releasever/Everything/$basearch/"}, "releases": [8, 9], "description": "EL 8+ EPEL"}, {"name": "pgdg-common", "module": "pgsql", "baseurl": {"china": "https://mirrors.tuna.tsinghua.edu.cn/postgresql/repos/yum/common/redhat/rhel-$releasever-$basearch", "europe": "https://mirrors.xtom.de/postgresql/repos/yum/common/redhat/rhel-$releasever-$basearch", "default": "https://download.postgresql.org/pub/repos/yum/common/redhat/rhel-$releasever-$basearch"}, "releases": [7, 8, 9], "description": "PostgreSQL Common"}, {"name": "pgdg-extras", "module": "pgsql", "baseurl": {"china": "https://mirrors.tuna.tsinghua.edu.cn/postgresql/repos/yum/common/pgdg-rhel$releasever-extras/redhat/rhel-$releasever-$basearch", "europe": "https://mirrors.xtom.de/postgresql/repos/yum/common/pgdg-rhel$releasever-extras/redhat/rhel-$releasever-$basearch", "default": "https://download.postgresql.org/pub/repos/yum/common/pgdg-rhel$releasever-extras/redhat/rhel-$releasever-$basearch"}, "releases": [7, 8, 9], "description": "PostgreSQL Extra"}, {"name": "pgdg-el8fix", "module": "pgsql", "baseurl": {"china": "https://mirrors.tuna.tsinghua.edu.cn/postgresql/repos/yum/common/pgdg-centos8-sysupdates/redhat/rhel-8-x86_64/", "europe": "https://mirrors.xtom.de/postgresql/repos/yum/common/pgdg-centos8-sysupdates/redhat/rhel-8-x86_64/", "default": "https://download.postgresql.org/pub/repos/yum/common/pgdg-centos8-sysupdates/redhat/rhel-8-x86_64/"}, "releases": [8], "description": "PostgreSQL EL8FIX"}, {"name": "pgdg-el9fix", "module": "pgsql", "baseurl": {"china": "https://mirrors.tuna.tsinghua.edu.cn/postgresql/repos/yum/common/pgdg-rocky9-sysupdates/redhat/rhel-9-x86_64/", "europe": "https://mirrors.xtom.de/postgresql/repos/yum/common/pgdg-rocky9-sysupdates/redhat/rhel-9-x86_64/", "default": "https://download.postgresql.org/pub/repos/yum/common/pgdg-rocky9-sysupdates/redhat/rhel-9-x86_64/"}, "releases": [9], "description": "PostgreSQL EL9FIX"}, {"name": "pgdg16", "module": "pgsql", "baseurl": {"china": "https://mirrors.tuna.tsinghua.edu.cn/postgresql/repos/yum/16/redhat/rhel-$releasever-$basearch", "europe": "https://mirrors.xtom.de/postgresql/repos/yum/16/redhat/rhel-$releasever-$basearch", "default": "https://download.postgresql.org/pub/repos/yum/16/redhat/rhel-$releasever-$basearch"}, "releases": [8, 9], "description": "PostgreSQL 16"}, {"name": "timescaledb", "module": "pgsql", "baseurl": {"default": "https://packagecloud.io/timescale/timescaledb/el/$releasever/$basearch"}, "releases": [7, 8, 9], "description": "TimescaleDB"}]', 'INFRA', 'REPO', 'upstream[]', 'G', 'where to download upstream packages', NULL),
-(117, 'repo_packages', '["ansible python3 python3-pip python3-virtualenv python3-requests python3.11-jmespath python3.11-pip dnf-utils modulemd-tools createrepo_c sshpass", "nginx dnsmasq etcd haproxy vip-manager pg_exporter pgbackrest_exporter python3-jmespath python3-cryptography", "grafana loki logcli promtail prometheus2 alertmanager pushgateway node_exporter blackbox_exporter nginx_exporter keepalived_exporter", "redis_exporter docker-ce docker-compose-plugin redis minio mcli ferretdb duckdb", "lz4 unzip bzip2 zlib yum pv jq git ncdu make patch bash lsof wget uuid tuned nvme-cli numactl grubby sysstat iotop htop rsync tcpdump perf flamegraph", "netcat socat ftp lrzsz net-tools ipvsadm bind-utils telnet audit ca-certificates openssl openssh-clients readline vim-minimal keepalived chrony", "patroni patroni-etcd pgbouncer pgbadger pgbackrest pgloader pg_activity pg_filedump timescaledb-tools scws libduckdb libarrow-s3 pgFormatter luapgsql pgcopydb", "postgresql16* pg_repack_16* wal2json_16* passwordcheck_cracklib_16* pglogical_16* pg_cron_16* postgis34_16* timescaledb-2-postgresql-16* pgvector_16* citus_16*", "vault_16* pgjwt_16* pg_roaringbitmap_16* zhparser_16* hydra_16* apache-age_16* duckdb_fdw_16* pg_tde_16* md5hash_16* pg_dirtyread_16* plv8_16* parquet_s3_fdw_16*", "pgml_16 pg_graphql_16 wrappers_16 pg_jsonschema_16 pg_search_16 pg_lakehouse_16 pg_analytics_16 pgmq_16 pg_tier_16 pg_later_16 pg_vectorize_16 pg_tiktoken_16 pgdd_16 plprql_16 pgsmcrypto_16 pg_idkit_16", "bgw_replstatus_16* count_distinct_16* credcheck_16* ddlx_16* e-maj_16* extra_window_functions_16* h3-pg_16* hdfs_fdw_16* hll_16* hypopg_16* ip4r_16* jsquery_16*", "logerrors_16* login_hook_16* mongo_fdw_16* mysql_fdw_16* ogr_fdw_16* orafce_16* passwordcheck_cracklib_16* periods_16* pg_auth_mon_16* pg_auto_failover_16* pg_background_16* pgfincore_16* pgimportdoc_16* pgl_ddl_deploy_16* pgmemcache_16* pgmeminfo_16* pgmp_16* pgq_16* pgrouting_16* pgsodium_16* pgsql_gzip_16* pgsql_http_16* pgsql_tweaks_16*", "pgtt_16* pguint_16* pg_bigm_16* pg_bulkload_16* pg_catcheck_16* pg_checksums_16* pg_comparator_16* pg_dbms_lock_16* pg_dbms_metadata_16* pg_extra_time_16* pg_fact_loader_16* pg_failover_slots_16* pg_filedump_16* pg_fkpart_16* pg_hint_plan_16* pg_ivm_16* pg_jobmon_16* pg_net_16* pg_partman_16* pg_permissions_16* pg_prioritize_16* pg_profile_16*", "pg_qualstats_16* pg_readonly_16* pg_show_plans_16* pg_squeeze_16* pg_stat_kcache_16* pg_stat_monitor_16* pg_statement_rollback_16* pg_statviz_extension_16 pg_store_plans_16* pg_tle_16* pg_top_16* pg_track_settings_16* pg_uuidv7_16* pg_wait_sampling_16* pgagent_16* pgaudit_16* pgauditlogtofile_16* pgbouncer_fdw_16* pgcryptokey_16* pgexportdoc_16*", "pldebugger_16* pllua_16* plpgsql_check_16* plprofiler_16* plsh_16* pointcloud_16* postgres-decoderbufs_16* postgresql_anonymizer_16* postgresql_faker_16* powa-archivist_16* powa_16* prefix_16* rum_16 safeupdate_16* semver_16* set_user_16* sqlite_fdw_16* system_stats_16* tdigest_16* tds_fdw_16* temporal_tables_16* timestamp9_16* topn_16*"]', 'INFRA', 'REPO', 'string[]', 'G', 'which packages to be included', NULL),
-(118, 'repo_url_packages', '["https://repo.pigsty.cc/etc/pev.html", "https://repo.pigsty.cc/etc/chart.tgz", "https://repo.pigsty.cc/etc/plugins.tgz"]', 'INFRA', 'REPO', 'string[]', 'G', 'extra packages from url', NULL),
+(110, 'ca_create', 'true', 'INFRA', 'CA', 'bool', 'G', 'create ca if not exists?', NULL),
+(111, 'ca_cn', '"pigsty-ca"', 'INFRA', 'CA', 'string', 'G', 'ca common name, fixed as pigsty-ca', NULL),
+(112, 'cert_validity', '"7300d"', 'INFRA', 'CA', 'interval', 'G', 'cert validity, 20 years by default', NULL),
 
-(120, 'infra_packages', '["grafana,loki,logcli,promtail,prometheus2,alertmanager,pushgateway", "node_exporter,blackbox_exporter,nginx_exporter,pg_exporter", "nginx,dnsmasq,ansible,etcd,python3-requests,redis,mcli"]', 'INFRA', 'INFRA_PACKAGE', 'string[]', 'G', 'packages to be installed on infra nodes', NULL),
-(121, 'infra_packages_pip', '""', 'INFRA', 'INFRA_PACKAGE', 'string', 'G', 'pip installed packages for infra nodes', NULL),
+(115, 'infra_seq', NULL, 'INFRA', 'INFRA', 'int', 'I', 'infra node identity, REQUIRED', NULL),
+(116, 'infra_portal', '{"home": {"domain": "i.pigsty"}}', 'INFRA', 'INFRA', 'dict', 'G', 'infra services exposed via portal', NULL),
+(117, 'infra_data', '"/data/infra"', 'INFRA', 'INFRA', 'path', 'G', 'default data path for infrastructure data', NULL),
+(118, 'infra_packages', '[]', 'INFRA', 'INFRA', 'string[]', 'G', 'packages to be installed on infra nodes', NULL),
+
+(120, 'repo_enabled', 'true', 'INFRA', 'REPO', 'bool', 'G/I', 'create local yum repo on this infra node?', NULL),
+(121, 'repo_home', '"/www"', 'INFRA', 'REPO', 'path', 'G', 'repo home dir, /www by default', NULL),
+(122, 'repo_name', '"pigsty"', 'INFRA', 'REPO', 'string', 'G', 'repo name, pigsty by default', NULL),
+(123, 'repo_endpoint', '"http://${admin_ip}:80"', 'INFRA', 'REPO', 'url', 'G', 'access point to this repo by domain or ip:port', NULL),
+(124, 'repo_remove', 'true', 'INFRA', 'REPO', 'bool', 'G/A', 'remove existing upstream repo', NULL),
+(125, 'repo_modules', '"infra,node,pgsql"', 'INFRA', 'REPO', 'string', 'G/A', 'which repo modules are installed in repo_upstream', NULL),
+(126, 'repo_upstream', '[]', 'INFRA', 'REPO', 'upstream[]', 'G', 'where to download upstream packages', NULL),
+(127, 'repo_packages', '[]', 'INFRA', 'REPO', 'string[]', 'G', 'which packages to be included', NULL),
+(128, 'repo_extra_packages', '[]', 'INFRA', 'REPO', 'string[]', 'G/C/I', 'extra repo packages to be included', NULL),
+(129, 'repo_url_packages', '[]', 'INFRA', 'REPO', 'string[]', 'G', 'extra packages from url', NULL),
 
 (130, 'nginx_enabled', 'true', 'INFRA', 'NGINX', 'bool', 'G/I', 'enable nginx on this infra node?', NULL),
-(131, 'nginx_exporter_enabled', 'true', 'INFRA', 'NGINX', 'bool', 'G/I', 'enable nginx_exporter on this infra node?', NULL),
-(132, 'nginx_sslmode', '"enable"', 'INFRA', 'NGINX', 'enum', 'G', 'nginx ssl mode? disable,enable,enforce', NULL),
-(133, 'nginx_home', '"/www"', 'INFRA', 'NGINX', 'path', 'G', 'nginx content dir, `/www` by default', NULL),
-(134, 'nginx_port', '80', 'INFRA', 'NGINX', 'port', 'G', 'nginx listen port, 80 by default', NULL),
-(135, 'nginx_ssl_port', '443', 'INFRA', 'NGINX', 'port', 'G', 'nginx ssl listen port, 443 by default', NULL),
-(136, 'nginx_navbar', '[{"url": "/ca.crt", "desc": "pigsty self-signed ca.crt", "name": "CA Cert"}, {"url": "/pigsty", "desc": "local yum repo packages", "name": "Package"}, {"url": "/pigsty/pev.html", "desc": "postgres explain visualizer", "name": "Explain"}, {"url": "/logs", "desc": "postgres raw csv logs", "name": "PG Logs"}, {"url": "/report", "desc": "pgbadger summary report", "name": "Reports"}]', 'INFRA', 'NGINX', 'index[]', 'G', 'nginx index page navigation links', NULL),
+(131, 'nginx_clean', 'false', 'INFRA', 'NGINX', 'bool', 'G/A', 'clean existing nginx config during init?', NULL),
+(132, 'nginx_exporter_enabled', 'true', 'INFRA', 'NGINX', 'bool', 'G/I', 'enable nginx_exporter on this infra node?', NULL),
+(133, 'nginx_exporter_port', '9113', 'INFRA', 'NGINX', 'port', 'G', 'nginx_exporter listen port, 9113 by default', NULL),
+(134, 'nginx_sslmode', '"enable"', 'INFRA', 'NGINX', 'enum', 'G', 'nginx ssl mode? disable,enable,enforce', NULL),
+(135, 'nginx_cert_validity', '"397d"', 'INFRA', 'NGINX', 'interval', 'G', 'nginx self-signed cert validity, 397d by default', NULL),
+(136, 'nginx_home', '"/www"', 'INFRA', 'NGINX', 'path', 'G', 'nginx content dir, `/www` by default (soft link to nginx_data)', NULL),
+(137, 'nginx_data', '"/data/nginx"', 'INFRA', 'NGINX', 'path', 'G', 'nginx actual data dir, /data/nginx by default', NULL),
+(138, 'nginx_users', '{}', 'INFRA', 'NGINX', 'dict', 'G', 'nginx basic auth users: name and pass dict', NULL),
+(139, 'nginx_port', '80', 'INFRA', 'NGINX', 'port', 'G', 'nginx listen port, 80 by default', NULL),
+(140, 'nginx_ssl_port', '443', 'INFRA', 'NGINX', 'port', 'G', 'nginx ssl listen port, 443 by default', NULL),
+(141, 'certbot_sign', 'false', 'INFRA', 'NGINX', 'bool', 'G/A', 'sign nginx cert with certbot during setup?', NULL),
+(142, 'certbot_email', '"your@email.com"', 'INFRA', 'NGINX', 'mail', 'G/A', 'certbot email address, used for free ssl', NULL),
+(143, 'certbot_options', '""', 'INFRA', 'NGINX', 'arg', 'G/A', 'certbot extra options', NULL),
 
-(140, 'dns_enabled', 'true', 'INFRA', 'DNS', 'bool', 'G/I', 'setup dnsmasq on this infra node?', NULL),
-(141, 'dns_port', '53', 'INFRA', 'DNS', 'port', 'G', 'dns server listen port, 53 by default', NULL),
-(142, 'dns_records', '["${admin_ip} h.pigsty a.pigsty p.pigsty g.pigsty", "${admin_ip} api.pigsty adm.pigsty cli.pigsty ddl.pigsty lab.pigsty git.pigsty sss.pigsty wiki.pigsty"]', 'INFRA', 'DNS', 'string[]', 'G', 'dynamic dns records resolved by dnsmasq', NULL),
+(150, 'dns_enabled', 'true', 'INFRA', 'DNS', 'bool', 'G/I', 'setup dnsmasq on this infra node?', NULL),
+(151, 'dns_port', '53', 'INFRA', 'DNS', 'port', 'G', 'dns server listen port, 53 by default', NULL),
+(152, 'dns_records', '["${admin_ip} i.pigsty", "${admin_ip} m.pigsty supa.pigsty api.pigsty adm.pigsty cli.pigsty ddl.pigsty"]', 'INFRA', 'DNS', 'string[]', 'G', 'dynamic dns records resolved by dnsmasq', NULL),
 
-(150, 'prometheus_enabled', 'true', 'INFRA', 'PROMETHEUS', 'bool', 'G/I', 'enable prometheus on this infra node?', NULL),
-(151, 'prometheus_clean', 'true', 'INFRA', 'PROMETHEUS', 'bool', 'G/A', 'clean prometheus data during init?', NULL),
-(152, 'prometheus_data', '"/data/prometheus"', 'INFRA', 'PROMETHEUS', 'path', 'G', 'prometheus data dir, `/data/prometheus` by default', NULL),
-(153, 'prometheus_sd_dir', '"/etc/prometheus/targets"', 'INFRA', 'PROMETHEUS', 'path', 'G', 'prometheus file service discovery directory', NULL),
-(154, 'prometheus_sd_interval', '"5s"', 'INFRA', 'PROMETHEUS', 'interval', 'G', 'prometheus target refresh interval, 5s by default', NULL),
-(155, 'prometheus_scrape_interval', '"10s"', 'INFRA', 'PROMETHEUS', 'interval', 'G', 'prometheus scrape & eval interval, 10s by default', NULL),
-(156, 'prometheus_scrape_timeout', '"8s"', 'INFRA', 'PROMETHEUS', 'interval', 'G', 'prometheus global scrape timeout, 8s by default', NULL),
-(157, 'prometheus_options', '"--storage.tsdb.retention.time=15d"', 'INFRA', 'PROMETHEUS', 'arg', 'G', 'prometheus extra server options', NULL),
-(158, 'pushgateway_enabled', 'true', 'INFRA', 'PROMETHEUS', 'bool', 'G/I', 'setup pushgateway on this infra node?', NULL),
-(159, 'pushgateway_options', '"--persistence.interval=1m"', 'INFRA', 'PROMETHEUS', 'arg', 'G', 'pushgateway extra server options', NULL),
-(160, 'blackbox_enabled', 'true', 'INFRA', 'PROMETHEUS', 'bool', 'G/I', 'setup blackbox_exporter on this infra node?', NULL),
-(161, 'blackbox_options', '""', 'INFRA', 'PROMETHEUS', 'arg', 'G', 'blackbox_exporter extra server options', NULL),
-(162, 'alertmanager_enabled', 'true', 'INFRA', 'PROMETHEUS', 'bool', 'G/I', 'setup alertmanager on this infra node?', NULL),
-(163, 'alertmanager_options', '""', 'INFRA', 'PROMETHEUS', 'arg', 'G', 'alertmanager extra server options', NULL),
-(164, 'exporter_metrics_path', '"/metrics"', 'INFRA', 'PROMETHEUS', 'path', 'G', 'exporter metric path, `/metrics` by default', NULL),
-(165, 'exporter_install', '"none"', 'INFRA', 'PROMETHEUS', 'enum', 'G', 'how to install exporter? none,yum,binary', NULL),
-(166, 'exporter_repo_url', '""', 'INFRA', 'PROMETHEUS', 'url', 'G', 'exporter repo file url if install exporter via yum', NULL),
+(162, 'vmetrics_scrape_interval', '"10s"', 'INFRA', 'VICTORIA', 'interval', 'G', 'victoria global scrape interval, 10s by default', NULL),
+(163, 'vmetrics_scrape_timeout', '"8s"', 'INFRA', 'VICTORIA', 'interval', 'G', 'victoria global scrape timeout, 8s by default', NULL),
+(164, 'vmetrics_enabled', 'true', 'INFRA', 'VICTORIA', 'bool', 'G/I', 'enable victoria-metrics on this infra node?', NULL),
+(165, 'vmetrics_clean', 'false', 'INFRA', 'VICTORIA', 'bool', 'G/A', 'whether clean existing victoria metrics data during init?', NULL),
+(166, 'vmetrics_port', '8428', 'INFRA', 'VICTORIA', 'port', 'G', 'victoria-metrics listen port, 8428 by default', NULL),
+(167, 'vmetrics_options', '"-retentionPeriod=15d -promscrape.fileSDCheckInterval=5s"', 'INFRA', 'VICTORIA', 'arg', 'G', 'victoria-metrics extra server options', NULL),
+(168, 'vlogs_enabled', 'true', 'INFRA', 'VICTORIA', 'bool', 'G/I', 'enable victoria-logs on this infra node?', NULL),
+(169, 'vlogs_clean', 'false', 'INFRA', 'VICTORIA', 'bool', 'G/A', 'clean victoria-logs data during init?', NULL),
+(170, 'vlogs_port', '9428', 'INFRA', 'VICTORIA', 'port', 'G', 'victoria-logs listen port, 9428 by default', NULL),
+(171, 'vlogs_options', '"-retentionPeriod=15d -retention.maxDiskSpaceUsageBytes=50GiB -insert.maxLineSizeBytes=1MB -search.maxQueryDuration=120s"', 'INFRA', 'VICTORIA', 'arg', 'G', 'victoria-logs extra server options', NULL),
+(172, 'vtraces_enabled', 'true', 'INFRA', 'VICTORIA', 'bool', 'G/I', 'enable victoria-traces on this infra node?', NULL),
+(173, 'vtraces_clean', 'false', 'INFRA', 'VICTORIA', 'bool', 'G/A', 'clean victoria-traces data during init?', NULL),
+(174, 'vtraces_port', '10428', 'INFRA', 'VICTORIA', 'port', 'G', 'victoria-traces listen port, 10428 by default', NULL),
+(175, 'vtraces_options', '"-retentionPeriod=15d -retention.maxDiskSpaceUsageBytes=50GiB"', 'INFRA', 'VICTORIA', 'arg', 'G', 'victoria-traces extra server options', NULL),
+(176, 'vmalert_enabled', 'true', 'INFRA', 'VICTORIA', 'bool', 'G/I', 'enable vmalert on this infra node?', NULL),
+(177, 'vmalert_port', '8880', 'INFRA', 'VICTORIA', 'port', 'G', 'vmalert listen port, 8880 by default', NULL),
+(178, 'vmalert_options', '""', 'INFRA', 'VICTORIA', 'arg', 'G', 'vmalert extra server options', NULL),
 
-(170, 'grafana_enabled', 'true', 'INFRA', 'GRAFANA', 'bool', 'G/I', 'enable grafana on this infra node?', NULL),
-(171, 'grafana_clean', 'true', 'INFRA', 'GRAFANA', 'bool', 'G/A', 'clean grafana data during init?', NULL),
-(172, 'grafana_admin_username', '"admin"', 'INFRA', 'GRAFANA', 'username', 'G', 'grafana admin username, `admin` by default', NULL),
-(173, 'grafana_admin_password', '"pigsty"', 'INFRA', 'GRAFANA', 'password', 'G', 'grafana admin password, `pigsty` by default', NULL),
-(174, 'grafana_plugin_cache', '"/www/pigsty/plugins.tgz"', 'INFRA', 'GRAFANA', 'path', 'G', 'path to grafana plugins cache tarball', NULL),
-(175, 'grafana_plugin_list', '["volkovlabs-echarts-panel", "volkovlabs-image-panel", "volkovlabs-form-panel", "volkovlabs-variable-panel", "volkovlabs-grapi-datasource", "marcusolsson-static-datasource", "marcusolsson-json-datasource", "marcusolsson-dynamictext-panel", "marcusolsson-treemap-panel", "marcusolsson-calendar-panel", "marcusolsson-hourly-heatmap-panel", "knightss27-weathermap-panel"]', 'INFRA', 'GRAFANA', 'string[]', 'G', 'grafana plugins to be downloaded with grafana-cli', NULL),
-(176, 'loki_enabled', 'true', 'INFRA', 'LOKI', 'bool', 'G/I', 'enable loki on this infra node?', NULL),
-(177, 'loki_clean', 'false', 'INFRA', 'LOKI', 'bool', 'G/A', 'whether remove existing loki data?', NULL),
-(178, 'loki_data', '"/data/loki"', 'INFRA', 'LOKI', 'path', 'G', 'loki data dir, `/data/loki` by default', NULL),
-(179, 'loki_retention', '"15d"', 'INFRA', 'LOKI', 'interval', 'G', 'loki log retention period, 15d by default', NULL),
+(180, 'blackbox_enabled', 'true', 'INFRA', 'PROMETHEUS', 'bool', 'G/I', 'setup blackbox_exporter on this infra node?', NULL),
+(181, 'blackbox_port', '9115', 'INFRA', 'PROMETHEUS', 'port', 'G', 'blackbox_exporter listen port, 9115 by default', NULL),
+(182, 'blackbox_options', '""', 'INFRA', 'PROMETHEUS', 'arg', 'G', 'blackbox_exporter extra server options', NULL),
+(183, 'alertmanager_enabled', 'true', 'INFRA', 'PROMETHEUS', 'bool', 'G/I', 'setup alertmanager on this infra node?', NULL),
+(184, 'alertmanager_port', '9059', 'INFRA', 'PROMETHEUS', 'port', 'G', 'alertmanager listen port, 9059 by default', NULL),
+(185, 'alertmanager_options', '""', 'INFRA', 'PROMETHEUS', 'arg', 'G', 'alertmanager extra server options', NULL),
+(186, 'exporter_metrics_path', '"/metrics"', 'INFRA', 'PROMETHEUS', 'path', 'G', 'exporter metric path, `/metrics` by default', NULL),
+
+(190, 'grafana_enabled', 'true', 'INFRA', 'GRAFANA', 'bool', 'G/I', 'enable grafana on this infra node?', NULL),
+(191, 'grafana_port', '3000', 'INFRA', 'GRAFANA', 'port', 'G', 'grafana listen port, 3000 by default', NULL),
+(192, 'grafana_clean', 'false', 'INFRA', 'GRAFANA', 'bool', 'G/A', 'clean grafana data during init?', NULL),
+(193, 'grafana_admin_username', '"admin"', 'INFRA', 'GRAFANA', 'username', 'G', 'grafana admin username, `admin` by default', NULL),
+(194, 'grafana_admin_password', '"pigsty"', 'INFRA', 'GRAFANA', 'password', 'G', 'grafana admin password, `pigsty` by default', NULL),
+(195, 'grafana_auth_proxy', 'false', 'INFRA', 'GRAFANA', 'bool', 'G', 'enable grafana auth proxy?', NULL),
+(196, 'grafana_pgurl', '""', 'INFRA', 'GRAFANA', 'url', 'G', 'external postgres database url for grafana if given', NULL),
+(197, 'grafana_view_password', '"DBUser.Viewer"', 'INFRA', 'GRAFANA', 'password', 'G', 'password for grafana meta pg datasource', NULL),
 
 -- NODE PARAMETERS
 (201, 'nodename', NULL, 'NODE', 'NODE_ID', 'string', 'I', 'node instance identity, use hostname if missing, optional', NULL),
@@ -1313,7 +1366,7 @@ INSERT INTO pigsty.default_var VALUES
 (205, 'node_id_from_pg', 'true', 'NODE', 'NODE_ID', 'bool', 'C', 'use postgres identity as node identity if applicable?', NULL),
 
 (210, 'node_write_etc_hosts', 'true', 'NODE', 'NODE_DNS', 'bool', 'G|C|I', 'modify `/etc/hosts on target node?', NULL),
-(211, 'node_default_etc_hosts', '["${admin_ip} h.pigsty a.pigsty p.pigsty g.pigsty"]', 'NODE', 'NODE_DNS', 'string[]', 'G', 'static dns records in `/etc/hosts`', NULL),
+(211, 'node_default_etc_hosts', '["${admin_ip} i.pigsty"]', 'NODE', 'NODE_DNS', 'string[]', 'G', 'static dns records in `/etc/hosts`', NULL),
 (212, 'node_etc_hosts', '[]', 'NODE', 'NODE_DNS', 'string[]', 'C', 'extra static dns records in `/etc/hosts`', NULL),
 (213, 'node_dns_method', '"add"', 'NODE', 'NODE_DNS', 'enum', 'C', 'how to handle dns servers: add,none,overwrite', NULL),
 (214, 'node_dns_servers', '["${admin_ip}"]', 'NODE', 'NODE_DNS', 'string[]', 'C', 'dynamic nameserver in `/etc/resolv.conf`', NULL),
@@ -1321,29 +1374,36 @@ INSERT INTO pigsty.default_var VALUES
 
 (220, 'node_repo_modules', '"local"', 'NODE', 'NODE_PACKAGE', 'string', 'C/A', 'upstream repo to be added on node, local by default', NULL),
 (221, 'node_repo_remove', 'true', 'NODE', 'NODE_PACKAGE', 'bool', 'C/A', 'remove existing repo on node?', NULL),
-(223, 'node_packages', '[]', 'NODE', 'NODE_PACKAGE', 'string[]', 'C', 'packages to be installed current nodes', NULL),
-(224, 'node_default_packages', '["lz4,unzip,bzip2,zlib,yum,pv,jq,git,ncdu,make,patch,bash,lsof,wget,uuid,tuned,nvme-cli,numactl,grubby,sysstat,iotop,htop,rsync,tcpdump,chrony,python3", "netcat,socat,ftp,lrzsz,net-tools,ipvsadm,bind-utils,telnet,audit,ca-certificates,openssl,readline,vim-minimal,node_exporter,etcd,haproxy,python3-pip"]', 'NODE', 'NODE_PACKAGE', 'string[]', 'G', 'default packages to be installed on all nodes', NULL),
+(223, 'node_packages', '["openssh-server"]', 'NODE', 'NODE_PACKAGE', 'string[]', 'C', 'packages to be installed current nodes', NULL),
+(224, 'node_default_packages', '[]', 'NODE', 'NODE_PACKAGE', 'string[]', 'G', 'default packages to be installed on all nodes', NULL),
+(225, 'node_uv_env', '"/data/venv"', 'NODE', 'NODE_PACKAGE', 'path', 'C', 'uv venv path, empty to skip', NULL),
+(226, 'node_pip_packages', '""', 'NODE', 'NODE_PACKAGE', 'string', 'C', 'pip packages to be installed in uv venv', NULL),
 
-(230, 'node_disable_firewall', 'true', 'NODE', 'NODE_TUNE', 'bool', 'C', 'disable node firewall? true by default', NULL),
-(231, 'node_disable_selinux', 'true', 'NODE', 'NODE_TUNE', 'bool', 'C', 'disable node selinux? true by default', NULL),
-(232, 'node_disable_numa', 'false', 'NODE', 'NODE_TUNE', 'bool', 'C', 'disable node numa, reboot required', NULL),
-(233, 'node_disable_swap', 'false', 'NODE', 'NODE_TUNE', 'bool', 'C', 'disable node swap, use with caution', NULL),
-(234, 'node_static_network', 'true', 'NODE', 'NODE_TUNE', 'bool', 'C', 'preserve dns resolver settings after reboot', NULL),
-(235, 'node_disk_prefetch', 'false', 'NODE', 'NODE_TUNE', 'bool', 'C', 'setup disk prefetch on HDD to increase performance', NULL),
-(236, 'node_kernel_modules', '["softdog", "br_netfilter", "ip_vs", "ip_vs_rr", "ip_vs_wrr", "ip_vs_sh"]', 'NODE', 'NODE_TUNE', 'string[]', 'C', 'kernel modules to be enabled on this node', NULL),
-(237, 'node_hugepage_count', '0', 'NODE', 'NODE_TUNE', 'int', 'C', 'number of 2MB hugepage, take precedence over ratio', NULL),
-(238, 'node_hugepage_ratio', '0', 'NODE', 'NODE_TUNE', 'float', 'C', 'node mem hugepage ratio, 0 disable it by default', NULL),
-(239, 'node_overcommit_ratio', '0', 'NODE', 'NODE_TUNE', 'float', 'C', 'node mem overcommit ratio, 0 disable it by default', NULL),
-(240, 'node_tune', '"oltp"', 'NODE', 'NODE_TUNE', 'enum', 'C', 'node tuned profile: none,oltp,olap,crit,tiny', NULL),
-(241, 'node_sysctl_params', '{}', 'NODE', 'NODE_TUNE', 'dict', 'C', 'sysctl parameters in k:v format in addition to tuned', NULL),
+(230, 'node_selinux_mode', '"permissive"', 'NODE', 'NODE_SEC', 'enum', 'C', 'selinux mode: enforcing,permissive,disabled', NULL),
+(231, 'node_firewall_mode', '"zone"', 'NODE', 'NODE_SEC', 'enum', 'C', 'firewall mode: zone (default), off (disable), none (skip & self-managed)', NULL),
+(232, 'node_firewall_intranet', '["10.0.0.0/8","192.168.0.0/16","172.16.0.0/12"]', 'NODE', 'NODE_SEC', 'cidr[]', 'C', 'node trusted intranet cidr list', NULL),
+(233, 'node_firewall_public_port', '[22,80,443]', 'NODE', 'NODE_SEC', 'port[]', 'C', 'ports open to public in zone mode', NULL),
+
+(240, 'node_disable_numa', 'false', 'NODE', 'NODE_TUNE', 'bool', 'C', 'disable node numa, reboot required', NULL),
+(241, 'node_disable_swap', 'false', 'NODE', 'NODE_TUNE', 'bool', 'C', 'disable node swap, use with caution', NULL),
+(242, 'node_static_network', 'true', 'NODE', 'NODE_TUNE', 'bool', 'C', 'preserve dns resolver settings after reboot', NULL),
+(243, 'node_disk_prefetch', 'false', 'NODE', 'NODE_TUNE', 'bool', 'C', 'setup disk prefetch on HDD to increase performance', NULL),
+(244, 'node_kernel_modules', '["softdog", "ip_vs", "ip_vs_rr", "ip_vs_wrr", "ip_vs_sh"]', 'NODE', 'NODE_TUNE', 'string[]', 'C', 'kernel modules to be enabled on this node', NULL),
+(245, 'node_hugepage_count', '0', 'NODE', 'NODE_TUNE', 'int', 'C', 'number of 2MB hugepage, take precedence over ratio', NULL),
+(246, 'node_hugepage_ratio', '0', 'NODE', 'NODE_TUNE', 'float', 'C', 'node mem hugepage ratio, 0 disable it by default', NULL),
+(247, 'node_overcommit_ratio', '0', 'NODE', 'NODE_TUNE', 'float', 'C', 'node mem overcommit ratio, 0 disable it by default', NULL),
+(248, 'node_tune', '"oltp"', 'NODE', 'NODE_TUNE', 'enum', 'C', 'node tuned profile: none,oltp,olap,crit,tiny', NULL),
+(249, 'node_sysctl_params', '{"fs.nr_open":8388608}', 'NODE', 'NODE_TUNE', 'dict', 'C', 'sysctl parameters in k:v format in addition to tuned', NULL),
 
 (250, 'node_data', '"/data"', 'NODE', 'NODE_ADMIN', 'path', 'C', 'node main data directory, `/data` by default', NULL),
 (251, 'node_admin_enabled', 'true', 'NODE', 'NODE_ADMIN', 'bool', 'C', 'create a admin user on target node?', NULL),
 (252, 'node_admin_uid', '88', 'NODE', 'NODE_ADMIN', 'int', 'C', 'uid and gid for node admin user', NULL),
 (253, 'node_admin_username', '"dba"', 'NODE', 'NODE_ADMIN', 'username', 'C', 'name of node admin user, `dba` by default', NULL),
-(254, 'node_admin_ssh_exchange', 'true', 'NODE', 'NODE_ADMIN', 'bool', 'C', 'exchange admin ssh key among node cluster', NULL),
-(255, 'node_admin_pk_current', 'true', 'NODE', 'NODE_ADMIN', 'bool', 'C', 'add current user''s ssh pk to admin authorized_keys', NULL),
-(256, 'node_admin_pk_list', '[]', 'NODE', 'NODE_ADMIN', 'string[]', 'C', 'ssh public keys to be added to admin user', NULL),
+(254, 'node_admin_sudo', '"nopass"', 'NODE', 'NODE_ADMIN', 'enum', 'C', 'admin sudo privilege, all,nopass. nopass by default', NULL),
+(255, 'node_admin_ssh_exchange', 'true', 'NODE', 'NODE_ADMIN', 'bool', 'C', 'exchange admin ssh key among node cluster', NULL),
+(256, 'node_admin_pk_current', 'true', 'NODE', 'NODE_ADMIN', 'bool', 'C', 'add current user''s ssh pk to admin authorized_keys', NULL),
+(257, 'node_admin_pk_list', '[]', 'NODE', 'NODE_ADMIN', 'string[]', 'C', 'ssh public keys to be added to admin user', NULL),
+(258, 'node_aliases', '{}', 'NODE', 'NODE_ADMIN', 'dict', 'C/I', 'extra shell aliases to be added, k:v dict', NULL),
 
 (260, 'node_timezone', '""', 'NODE', 'NODE_TIME', 'string', 'C', 'setup node timezone, empty string to skip', NULL),
 (261, 'node_ntp_enabled', 'true', 'NODE', 'NODE_TIME', 'bool', 'C', 'enable chronyd time sync service?', NULL),
@@ -1357,8 +1417,9 @@ INSERT INTO pigsty.default_var VALUES
 (273, 'vip_role', '"backup"', 'NODE', 'NODE_VIP', 'enum', 'I', 'optional, `master/backup`, backup by default, use as init role', NULL),
 (274, 'vip_preempt', 'false', 'NODE', 'NODE_VIP', 'bool', 'C/I', 'optional, `true/false`, false by default, enable vip preemption', NULL),
 (275, 'vip_interface', '"eth0"', 'NODE', 'NODE_VIP', 'string', 'C/I', 'node vip network interface to listen, `eth0` by default', NULL),
-(276, 'vip_dns_suffix', '""', 'NODE', 'NODE_VIP', 'string', 'C', 'node vip dns name suffix, `.vip` by default', NULL),
-(277, 'vip_exporter_port', '"9650"', 'NODE', 'NODE_VIP', 'port', 'C', 'keepalived exporter listen port, 9650 by default', NULL),
+(276, 'vip_dns_suffix', '""', 'NODE', 'NODE_VIP', 'string', 'C', 'node vip dns name suffix, empty string by default', NULL),
+(277, 'vip_auth_pass', '""', 'NODE', 'NODE_VIP', 'password', 'C', 'vrrp authentication password, empty to use `<cls>-<vrid>` as default', NULL),
+(278, 'vip_exporter_port', '9650', 'NODE', 'NODE_VIP', 'port', 'C', 'keepalived exporter listen port, 9650 by default', NULL),
 
 (280, 'haproxy_enabled', 'true', 'NODE', 'HAPROXY', 'bool', 'C', 'enable haproxy on this node?', NULL),
 (281, 'haproxy_clean', 'false', 'NODE', 'HAPROXY', 'bool', 'G/C/A', 'cleanup all existing haproxy config?', NULL),
@@ -1371,60 +1432,70 @@ INSERT INTO pigsty.default_var VALUES
 (288, 'haproxy_server_timeout', '"24h"', 'NODE', 'HAPROXY', 'interval', 'C', 'server side connection timeout, 24h by default', NULL),
 (289, 'haproxy_services', '[]', 'NODE', 'HAPROXY', 'service[]', 'C', 'list of haproxy service to be exposed on node', NULL),
 
-(280, 'node_exporter_enabled', 'true', 'NODE', 'NODE_EXPORTER', 'bool', 'C', 'setup node_exporter on this node?', NULL),
-(281, 'node_exporter_port', '9100', 'NODE', 'NODE_EXPORTER', 'port', 'C', 'node exporter listen port, 9100 by default', NULL),
-(282, 'node_exporter_options', '"--no-collector.softnet --no-collector.nvme --collector.tcpstat --collector.processes"', 'NODE', 'NODE_EXPORTER', 'arg', 'C', 'extra server options for node_exporter', NULL),
-(283, 'promtail_enabled', 'true', 'NODE', 'PROMTAIL', 'bool', 'C', 'enable promtail logging collector?', NULL),
-(284, 'promtail_clean', 'false', 'NODE', 'PROMTAIL', 'bool', 'G/A', 'purge existing promtail status file during init?', NULL),
-(285, 'promtail_port', '9080', 'NODE', 'PROMTAIL', 'port', 'C', 'promtail listen port, 9080 by default', NULL),
-(286, 'promtail_positions', '"/var/log/positions.yaml"', 'NODE', 'PROMTAIL', 'path', 'C', 'promtail position status file path', NULL),
+(296, 'node_exporter_enabled', 'true', 'NODE', 'NODE_EXPORTER', 'bool', 'C', 'setup node_exporter on this node?', NULL),
+(297, 'node_exporter_port', '9100', 'NODE', 'NODE_EXPORTER', 'port', 'C', 'node exporter listen port, 9100 by default', NULL),
+(298, 'node_exporter_options', '"--no-collector.softnet --no-collector.nvme --collector.tcpstat --collector.processes"', 'NODE', 'NODE_EXPORTER', 'arg', 'C', 'extra server options for node_exporter', NULL),
+(290, 'vector_enabled', 'true', 'NODE', 'VECTOR', 'bool', 'C', 'enable vector log collector?', NULL),
+(291, 'vector_clean', 'false', 'NODE', 'VECTOR', 'bool', 'G/A', 'purge vector data dir during init?', NULL),
+(292, 'vector_data', '"/data/vector"', 'NODE', 'VECTOR', 'path', 'C', 'vector data dir, /data/vector by default', NULL),
+(293, 'vector_port', '9598', 'NODE', 'VECTOR', 'port', 'C', 'vector metrics port, 9598 by default', NULL),
+(294, 'vector_read_from', '"beginning"', 'NODE', 'VECTOR', 'enum', 'C', 'vector read from beginning or end', NULL),
+(295, 'vector_log_endpoint', '["infra"]', 'NODE', 'VECTOR', 'cidr[]', 'C', 'if defined, sending vector log to this endpoint.', NULL),
 
 -- DOCKER PARAMETERS
-(401, 'docker_enabled', 'false', 'NODE', 'DOCKER', 'bool', 'C', 'enable docker on this node?', NULL),
-(402, 'docker_cgroups_driver', '"systemd"', 'NODE', 'DOCKER', 'enum', 'C', 'docker cgroup fs driver: cgroupfs,systemd', NULL),
-(403, 'docker_registry_mirrors', '[]', 'NODE', 'DOCKER', 'string[]', 'C', 'docker registry mirror list', NULL),
-(404, 'docker_image_cache', '"/tmp/docker"', 'NODE', 'DOCKER', 'path', 'C', 'docker image cache dir, `/tmp/docker` by default', NULL),
+(400, 'docker_enabled', 'false', 'NODE', 'DOCKER', 'bool', 'C', 'enable docker on this node?', NULL),
+(401, 'docker_data', '"/data/docker"', 'DOCKER', 'DOCKER', 'path', 'G/C/I', 'docker data directory, /data/docker by default', NULL),
+(402, 'docker_storage_driver', '"overlay2"', 'DOCKER', 'DOCKER', 'enum', 'C', 'docker storage driver, overlay2 by default', NULL),
+(403, 'docker_cgroups_driver', '"systemd"', 'DOCKER', 'DOCKER', 'enum', 'C', 'docker cgroup fs driver: cgroupfs,systemd', NULL),
+(404, 'docker_registry_mirrors', '[]', 'DOCKER', 'DOCKER', 'string[]', 'C', 'docker registry mirror list', NULL),
+(405, 'docker_exporter_port', '9323', 'DOCKER', 'DOCKER', 'port', 'G', 'docker metrics exporter port, 9323 by default', NULL),
+(406, 'docker_image', '[]', 'DOCKER', 'DOCKER', 'path', 'C', 'docker image to be pulled, empty list by default', NULL),
+(407, 'docker_image_cache', '"/tmp/docker/*.tgz"', 'DOCKER', 'DOCKER', 'path', 'C', 'docker image cache tarball glob, /tmp/docker/*.tgz by default', NULL),
 
 -- ETCD PARAMETERS
 (501, 'etcd_seq', NULL, 'ETCD', 'ETCD', 'int', 'I', 'etcd instance identifier, REQUIRED', NULL),
 (502, 'etcd_cluster', '"etcd"', 'ETCD', 'ETCD', 'string', 'C', 'etcd cluster & group name, etcd by default', NULL),
-(503, 'etcd_safeguard', 'false', 'ETCD', 'ETCD', 'bool', 'G/C/A', 'prevent purging running etcd instance?', NULL),
-(504, 'etcd_clean', 'true', 'ETCD', 'ETCD', 'bool', 'G/C/A', 'purging existing etcd during initialization?', NULL),
-(505, 'etcd_data', '"/data/etcd"', 'ETCD', 'ETCD', 'path', 'C', 'etcd data directory, /data/etcd by default', NULL),
-(506, 'etcd_port', '2379', 'ETCD', 'ETCD', 'port', 'C', 'etcd client port, 2379 by default', NULL),
-(507, 'etcd_peer_port', '2380', 'ETCD', 'ETCD', 'port', 'C', 'etcd peer port, 2380 by default', NULL),
-(508, 'etcd_init', '"new"', 'ETCD', 'ETCD', 'enum', 'C', 'etcd initial cluster state, new or existing', NULL),
-(509, 'etcd_election_timeout', '1000', 'ETCD', 'ETCD', 'int', 'C', 'etcd election timeout, 1000ms by default', NULL),
-(510, 'etcd_heartbeat_interval', '100', 'ETCD', 'ETCD', 'int', 'C', 'etcd heartbeat interval, 100ms by default', NULL),
+(503, 'etcd_learner', 'false', 'ETCD', 'ETCD', 'bool', 'I/A', 'etcd instance run as learner? false by default', NULL),
+(504, 'etcd_data', '"/data/etcd"', 'ETCD', 'ETCD', 'path', 'C', 'etcd data directory, /data/etcd by default', NULL),
+(505, 'etcd_port', '2379', 'ETCD', 'ETCD', 'port', 'C', 'etcd client port, 2379 by default', NULL),
+(506, 'etcd_peer_port', '2380', 'ETCD', 'ETCD', 'port', 'C', 'etcd peer port, 2380 by default', NULL),
+(507, 'etcd_init', '"new"', 'ETCD', 'ETCD', 'enum', 'C', 'etcd initial cluster state, new or existing', NULL),
+(508, 'etcd_election_timeout', '1000', 'ETCD', 'ETCD', 'int', 'C', 'etcd election timeout, 1000ms by default', NULL),
+(509, 'etcd_heartbeat_interval', '100', 'ETCD', 'ETCD', 'int', 'C', 'etcd heartbeat interval, 100ms by default', NULL),
+(510, 'etcd_root_password', '"Etcd.Root"', 'ETCD', 'ETCD', 'password', 'G', 'etcd root password for RBAC, change it!', NULL),
+(511, 'etcd_safeguard', 'false', 'ETCD', 'ETCD_REMOVE', 'bool', 'G/C/A', 'prevents purging etcd instance? false by default', NULL),
+(512, 'etcd_rm_data', 'true', 'ETCD', 'ETCD_REMOVE', 'bool', 'G/C/A', 'purging etcd data and config? true by default', NULL),
+(513, 'etcd_rm_pkg', 'false', 'ETCD', 'ETCD_REMOVE', 'bool', 'G/C/A', 'uninstall etcd packages? false by default', NULL),
 
 -- MINIO PARAMETERS
 (601, 'minio_seq', NULL, 'MINIO', 'MINIO', 'int', 'I', 'minio instance identifier, REQUIRED', NULL),
 (602, 'minio_cluster', '"minio"', 'MINIO', 'MINIO', 'string', 'C', 'minio cluster name, minio by default', NULL),
-(603, 'minio_clean', 'false', 'MINIO', 'MINIO', 'bool', 'G/C/A', 'cleanup minio during init?, false by default', NULL),
+(603, 'minio_https', 'true', 'MINIO', 'MINIO', 'bool', 'G/C', 'use https for minio, false will use http', NULL),
 (604, 'minio_user', '"minio"', 'MINIO', 'MINIO', 'username', 'C', 'minio os user, `minio` by default', NULL),
 (605, 'minio_node', '"${minio_cluster}-${minio_seq}.pigsty"', 'MINIO', 'MINIO', 'string', 'C', 'minio node name pattern', NULL),
 (606, 'minio_data', '"/data/minio"', 'MINIO', 'MINIO', 'path', 'C', 'minio data dir(s), use {x...y} to specify multi drivers', NULL),
 (607, 'minio_domain', '"sss.pigsty"', 'MINIO', 'MINIO', 'string', 'G', 'minio service domain name, `sss.pigsty` by default', NULL),
 (608, 'minio_port', '9000', 'MINIO', 'MINIO', 'port', 'C', 'minio service port, 9000 by default', NULL),
 (609, 'minio_admin_port', '9001', 'MINIO', 'MINIO', 'port', 'C', 'minio console port, 9001 by default', NULL),
-(610, 'minio_access_key', '"minioadmin"', 'MINIO', 'MINIO', 'username', 'C', 'root access key, `minioadmin` by default', NULL),
-(611, 'minio_secret_key', '"minioadmin"', 'MINIO', 'MINIO', 'password', 'C', 'root secret key, `minioadmin` by default', NULL),
-(612, 'minio_extra_vars', '""', 'MINIO', 'MINIO', 'string', 'C', 'extra environment variables for minio server', NULL),
-(613, 'minio_alias', '"sss"', 'MINIO', 'MINIO', 'string', 'G', 'alias name for local minio deployment', NULL),
-(614, 'minio_buckets', '[{"name": "pgsql"}, {"name": "infra"}, {"name": "redis"}]', 'MINIO', 'MINIO', 'bucket[]', 'C', 'list of minio bucket to be created', NULL),
-(615, 'minio_users', '[{"policy": "consoleAdmin", "access_key": "dba", "secret_key": "S3User.DBA"}, {"policy": "readwrite", "access_key": "pgbackrest", "secret_key": "S3User.Backup"}]', 'MINIO', 'MINIO', 'user[]', 'C', 'list of minio user to be created', NULL),
+(620, 'minio_access_key', '"minioadmin"', 'MINIO', 'MINIO', 'username', 'C', 'root access key, `minioadmin` by default', NULL),
+(621, 'minio_secret_key', '"S3User.MinIO"', 'MINIO', 'MINIO', 'password', 'C', 'root secret key, `S3User.MinIO` by default', NULL),
+(622, 'minio_extra_vars', '""', 'MINIO', 'MINIO', 'string', 'C', 'extra environment variables for minio server', NULL),
+(630, 'minio_provision', 'true', 'MINIO', 'MINIO', 'bool', 'G/C', 'run minio provisioning tasks?', NULL),
+(631, 'minio_alias', '"sss"', 'MINIO', 'MINIO', 'string', 'G', 'alias name for local minio deployment', NULL),
+(632, 'minio_buckets', '[{"name": "pgsql"}, {"name": "meta", "versioning": true}, {"name": "data"}]', 'MINIO', 'MINIO', 'bucket[]', 'C', 'list of minio bucket to be created', NULL),
+(634, 'minio_users', '[{"access_key": "pgbackrest", "secret_key": "S3User.Backup", "policy": "pgsql"}, {"access_key": "s3user_meta", "secret_key": "S3User.Meta", "policy": "meta"}, {"access_key": "s3user_data", "secret_key": "S3User.Data", "policy": "data"}]', 'MINIO', 'MINIO', 'user[]', 'C', 'list of minio user to be created', NULL),
+(650, 'minio_safeguard', 'false', 'MINIO', 'MINIO_REMOVE', 'bool', 'G/C/A', 'prevents purging minio instance? false by default', NULL),
+(651, 'minio_rm_data', 'true', 'MINIO', 'MINIO_REMOVE', 'bool', 'G/C/A', 'purging minio data and config? true by default', NULL),
+(652, 'minio_rm_pkg', 'false', 'MINIO', 'MINIO_REMOVE', 'bool', 'G/C/A', 'uninstall minio packages? false by default', NULL),
 
 -- REDIS PARAMETERS
 (701, 'redis_cluster', NULL, 'REDIS', 'REDIS', 'string', 'C', 'redis cluster name, required identity parameter', NULL),
 (702, 'redis_instances', NULL, 'REDIS', 'REDIS', 'dict', 'I', 'redis instances definition on this redis node', NULL),
 (703, 'redis_node', NULL, 'REDIS', 'REDIS', 'int', 'I', 'redis node sequence number, node int id required', NULL),
-(710, 'redis_fs_main', '"/data"', 'REDIS', 'REDIS', 'path', 'C', 'redis main data mountpoint, `/data` by default', NULL),
+(710, 'redis_fs_main', '"/data/redis"', 'REDIS', 'REDIS', 'path', 'C', 'redis main data directory, `/data/redis` by default', NULL),
 (711, 'redis_exporter_enabled', 'true', 'REDIS', 'REDIS', 'bool', 'C', 'install redis exporter on redis nodes?', NULL),
 (712, 'redis_exporter_port', '9121', 'REDIS', 'REDIS', 'port', 'C', 'redis exporter listen port, 9121 by default', NULL),
 (713, 'redis_exporter_options', '""', 'REDIS', 'REDIS', 'string', 'C/I', 'cli args and extra options for redis exporter', NULL),
-(720, 'redis_safeguard', 'false', 'REDIS', 'REDIS', 'bool', 'G/C/A', 'prevent purging running redis instance?', NULL),
-(721, 'redis_clean', 'true', 'REDIS', 'REDIS', 'bool', 'G/C/A', 'purging existing redis during init?', NULL),
-(722, 'redis_rmdata', 'true', 'REDIS', 'REDIS', 'bool', 'G/C/A', 'remove redis data when purging redis server?', NULL),
 (723, 'redis_mode', '"standalone"', 'REDIS', 'REDIS', 'enum', 'C', 'redis mode: standalone,cluster,sentinel', NULL),
 (724, 'redis_conf', '"redis.conf"', 'REDIS', 'REDIS', 'string', 'C', 'redis config template path, except sentinel', NULL),
 (725, 'redis_bind_address', '"0.0.0.0"', 'REDIS', 'REDIS', 'ip', 'C', 'redis bind address, empty string will use host ip', NULL),
@@ -1436,9 +1507,12 @@ INSERT INTO pigsty.default_var VALUES
 (731, 'redis_rename_commands', '{}', 'REDIS', 'REDIS', 'dict', 'C', 'rename redis dangerous commands', NULL),
 (732, 'redis_cluster_replicas', '1', 'REDIS', 'REDIS', 'int', 'C', 'replica number for one master in redis cluster', NULL),
 (733, 'redis_sentinel_monitor', '[]', 'REDIS', 'REDIS', 'master[]', 'C', 'sentinel master list, works on sentinel cluster only', NULL),
+(750, 'redis_safeguard', 'false', 'REDIS', 'REDIS_REMOVE', 'bool', 'G/C/A', 'prevent purging running redis instance?', NULL),
+(751, 'redis_rm_data', 'true', 'REDIS', 'REDIS_REMOVE', 'bool', 'G/C/A', 'remove redis data dir? (/data/redis/...)', NULL),
+(752, 'redis_rm_pkg', 'false', 'REDIS', 'REDIS_REMOVE', 'bool', 'G/C/A', 'uninstall redis & redis_exporter packages?', NULL),
 
 -- PGSQL PARAMETERS
-(801, 'pg_mode', '"pgsql"', 'PGSQL', 'PG_ID', 'enum', 'C', 'pgsql cluster mode: pgsql,citus,gpsql', NULL),
+(801, 'pg_mode', '"pgsql"', 'PGSQL', 'PG_ID', 'enum', 'C', 'pgsql cluster mode: pgsql,citus,gpsql,mssql,mysql,ivory,polar', NULL),
 (802, 'pg_cluster', NULL, 'PGSQL', 'PG_ID', 'string', 'C', 'pgsql cluster name, REQUIRED identity parameter', NULL),
 (803, 'pg_seq', NULL, 'PGSQL', 'PG_ID', 'int', 'I', 'pgsql instance seq number, REQUIRED identity parameter', NULL),
 (804, 'pg_role', '"replica"', 'PGSQL', 'PG_ID', 'enum', 'I', 'pgsql role, REQUIRED, could be primary,replica,offline', NULL),
@@ -1455,6 +1529,7 @@ INSERT INTO pigsty.default_var VALUES
 (822, 'pg_services', '[]', 'PGSQL', 'PG_BUSINESS', 'service[]', 'C', 'postgres business services', NULL),
 (823, 'pg_hba_rules', '[]', 'PGSQL', 'PG_BUSINESS', 'hba[]', 'C', 'business hba rules for postgres', NULL),
 (824, 'pgb_hba_rules', '[]', 'PGSQL', 'PG_BUSINESS', 'hba[]', 'C', 'business hba rules for pgbouncer', NULL),
+(825, 'pg_crontab', '[]', 'PGSQL', 'PG_BUSINESS', 'string[]', 'C', 'postgres crontab entries for dbsu', NULL),
 (831, 'pg_replication_username', '"replicator"', 'PGSQL', 'PG_BUSINESS', 'username', 'G', 'postgres replication username, `replicator` by default', NULL),
 (832, 'pg_replication_password', '"DBUser.Replicator"', 'PGSQL', 'PG_BUSINESS', 'password', 'G', 'postgres replication password, `DBUser.Replicator` by default', NULL),
 (833, 'pg_admin_username', '"dbuser_dba"', 'PGSQL', 'PG_BUSINESS', 'username', 'G', 'postgres admin username, `dbuser_dba` by default', NULL),
@@ -1468,16 +1543,15 @@ INSERT INTO pigsty.default_var VALUES
 (842, 'pg_dbsu_sudo', '"limit"', 'PGSQL', 'PG_INSTALL', 'enum', 'C', 'dbsu sudo privilege, none,limit,all,nopass. limit by default', NULL),
 (843, 'pg_dbsu_home', '"/var/lib/pgsql"', 'PGSQL', 'PG_INSTALL', 'path', 'C', 'postgresql home directory, `/var/lib/pgsql` by default', NULL),
 (844, 'pg_dbsu_ssh_exchange', 'true', 'PGSQL', 'PG_INSTALL', 'bool', 'C', 'exchange postgres dbsu ssh key among same pgsql cluster', NULL),
-(845, 'pg_version', '16', 'PGSQL', 'PG_INSTALL', 'enum', 'C', 'postgres major version to be installed, 15 by default', NULL),
+(845, 'pg_version', '18', 'PGSQL', 'PG_INSTALL', 'enum', 'C', 'postgres major version to be installed, 18 by default', NULL),
 (846, 'pg_bin_dir', '"/usr/pgsql/bin"', 'PGSQL', 'PG_INSTALL', 'path', 'C', 'postgres binary dir, `/usr/pgsql/bin` by default', NULL),
 (847, 'pg_log_dir', '"/pg/log/postgres"', 'PGSQL', 'PG_INSTALL', 'path', 'C', 'postgres log dir, `/pg/log/postgres` by default', NULL),
-(848, 'pg_packages', '["postgresql${pg_version}*", "pgbouncer pg_exporter pgbadger vip-manager patroni patroni-etcd pgbackrest", "pg_repack_${pg_version}* wal2json_${pg_version}* passwordcheck_cracklib_${pg_version}*"]', 'PGSQL', 'PG_INSTALL', 'string[]', 'C', 'pg packages to be installed, `${pg_version}` will be replaced', NULL),
-(849, 'pg_extensions', '["postgis34_${pg_version}* timescaledb-2-postgresql-${pg_version}* pgvector_${pg_version}*"]', 'PGSQL', 'PG_INSTALL', 'string[]', 'C', 'pg extensions to be installed, `${pg_version}` will be replaced', NULL),
-(850, 'pg_safeguard', 'false', 'PGSQL', 'PG_BOOTSTRAP', 'bool', 'G/C/A', 'prevent purging running postgres instance? false by default', NULL),
-(851, 'pg_clean', 'true', 'PGSQL', 'PG_BOOTSTRAP', 'bool', 'G/C/A', 'purging existing postgres during pgsql init? true by default', NULL),
+(848, 'pg_packages', '["pgsql-main pgsql-common"]', 'PGSQL', 'PG_INSTALL', 'string[]', 'C', 'pg packages to be installed, `$v` will be replaced', NULL),
+(849, 'pg_extensions', '[]', 'PGSQL', 'PG_INSTALL', 'string[]', 'C', 'pg extensions to be installed, `$v` will be replaced', NULL),
+
 (852, 'pg_data', '"/pg/data"', 'PGSQL', 'PG_BOOTSTRAP', 'path', 'C', 'postgres data directory, `/pg/data` by default', NULL),
-(853, 'pg_fs_main', '"/data"', 'PGSQL', 'PG_BOOTSTRAP', 'path', 'C', 'mountpoint/path for postgres main data, `/data` by default', NULL),
-(854, 'pg_fs_bkup', '"/data/backups"', 'PGSQL', 'PG_BOOTSTRAP', 'path', 'C', 'mountpoint/path for pg backup data, `/data/backup` by default', NULL),
+(853, 'pg_fs_main', '"/data/postgres"', 'PGSQL', 'PG_BOOTSTRAP', 'path', 'C', 'postgres main data directory, `/data/postgres` by default', NULL),
+(854, 'pg_fs_backup', '"/data/backups"', 'PGSQL', 'PG_BOOTSTRAP', 'path', 'C', 'postgres backup data directory, `/data/backups` by default', NULL),
 (855, 'pg_storage_type', '"SSD"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'storage type for pg main data, SSD,HDD, SSD by default', NULL),
 (856, 'pg_dummy_filesize', '"64MiB"', 'PGSQL', 'PG_BOOTSTRAP', 'size', 'C', 'size of `/pg/dummy`, hold 64MB disk space for emergency use', NULL),
 (857, 'pg_listen', '"0.0.0.0"', 'PGSQL', 'PG_BOOTSTRAP', 'ip(s)', 'C/I', 'postgres/pgbouncer listen addresses, comma separated list', NULL),
@@ -1492,67 +1566,98 @@ INSERT INTO pigsty.default_var VALUES
 (866, 'patroni_watchdog_mode', '"off"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'patroni watchdog mode: automatic,required,off. off by default', NULL),
 (867, 'patroni_username', '"postgres"', 'PGSQL', 'PG_BOOTSTRAP', 'username', 'C', 'patroni restapi username, `postgres` by default', NULL),
 (868, 'patroni_password', '"Patroni.API"', 'PGSQL', 'PG_BOOTSTRAP', 'password', 'C', 'patroni restapi password, `Patroni.API` by default', NULL),
-(869, 'patroni_citus_db', '"postgres"', 'PGSQL', 'PG_BOOTSTRAP', 'string', 'C', 'citus database managed by patroni, postgres by default', NULL),
-(870, 'pg_conf', '"oltp.yml"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'config template: oltp,olap,crit,tiny. `oltp.yml` by default', NULL),
-(871, 'pg_max_conn', '"auto"', 'PGSQL', 'PG_BOOTSTRAP', 'int', 'C', 'postgres max connections, `auto` will use recommended value', NULL),
-(872, 'pg_shared_buffer_ratio', '0.25', 'PGSQL', 'PG_BOOTSTRAP', 'float', 'C', 'postgres shared buffer memory ratio, 0.25 by default, 0.1~0.4', NULL),
-(873, 'pg_rto', '30', 'PGSQL', 'PG_BOOTSTRAP', 'int', 'C', 'recovery time objective in seconds,  `30s` by default', NULL),
-(874, 'pg_rpo', '1048576', 'PGSQL', 'PG_BOOTSTRAP', 'int', 'C', 'recovery point objective in bytes, `1MiB` at most by default', NULL),
-(875, 'pg_libs', '"pg_stat_statements, auto_explain"', 'PGSQL', 'PG_BOOTSTRAP', 'string', 'C', 'preloaded libraries, `pg_stat_statements,auto_explain` by default', NULL),
-(876, 'pg_delay', '0', 'PGSQL', 'PG_BOOTSTRAP', 'interval', 'I', 'replication apply delay for standby cluster leader', NULL),
-(877, 'pg_checksum', 'false', 'PGSQL', 'PG_BOOTSTRAP', 'bool', 'C', 'enable data checksum for postgres cluster?', NULL),
-(878, 'pg_pwd_enc', '"scram-sha-256"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'passwords encryption algorithm: md5,scram-sha-256', NULL),
-(879, 'pg_encoding', '"UTF8"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'database cluster encoding, `UTF8` by default', NULL),
-(880, 'pg_locale', '"C"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'database cluster local, `C` by default', NULL),
-(881, 'pg_lc_collate', '"C"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'database cluster collate, `C` by default', NULL),
-(882, 'pg_lc_ctype', '"en_US.UTF8"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'database character type, `en_US.UTF8` by default', NULL),
-
-(890, 'pgbouncer_enabled', 'true', 'PGSQL', 'PG_BOOTSTRAP', 'bool', 'C', 'if disabled, pgbouncer will not be launched on pgsql host', NULL),
-(891, 'pgbouncer_port', '6432', 'PGSQL', 'PG_BOOTSTRAP', 'port', 'C', 'pgbouncer listen port, 6432 by default', NULL),
-(892, 'pgbouncer_log_dir', '"/pg/log/pgbouncer"', 'PGSQL', 'PG_BOOTSTRAP', 'path', 'C', 'pgbouncer log dir, `/pg/log/pgbouncer` by default', NULL),
-(893, 'pgbouncer_auth_query', 'false', 'PGSQL', 'PG_BOOTSTRAP', 'bool', 'C', 'query postgres to retrieve unlisted business users?', NULL),
-(894, 'pgbouncer_poolmode', '"transaction"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'pooling mode: transaction,session,statement, transaction by default', NULL),
-(895, 'pgbouncer_sslmode', '"disable"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'pgbouncer client ssl mode, disable by default', NULL),
+(869, 'pg_etcd_password', '""', 'PGSQL', 'PG_BOOTSTRAP', 'password', 'C', 'etcd password for this pg cluster, empty to use pg_cluster', NULL),
+(870, 'pg_primary_db', '"postgres"', 'PGSQL', 'PG_BOOTSTRAP', 'string', 'C', 'primary database in this cluster, optional, postgres by default', NULL),
+(871, 'pg_parameters', '{}', 'PGSQL', 'PG_BOOTSTRAP', 'dict', 'C', 'extra parameters in postgresql.auto.conf', NULL),
+(872, 'pg_files', '[]', 'PGSQL', 'PG_BOOTSTRAP', 'path[]', 'C', 'extra files to be copied to postgres data directory (e.g. license)', NULL),
+(873, 'pg_conf', '"oltp.yml"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'config template: oltp,olap,crit,tiny. `oltp.yml` by default', NULL),
+(874, 'pg_max_conn', '"auto"', 'PGSQL', 'PG_BOOTSTRAP', 'int', 'C', 'postgres max connections, `auto` will use recommended value', NULL),
+(875, 'pg_shared_buffer_ratio', '0.25', 'PGSQL', 'PG_BOOTSTRAP', 'float', 'C', 'postgres shared buffer memory ratio, 0.25 by default, 0.1~0.4', NULL),
+(876, 'pg_io_method', '"worker"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'io method for postgres: auto,fsync,worker,io_uring, worker by default', NULL),
+(877, 'pg_rto', '"norm"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'shared rto mode for patroni & haproxy: fast,norm,safe,wide', NULL),
+(878, 'pg_rpo', '1048576', 'PGSQL', 'PG_BOOTSTRAP', 'int', 'C', 'recovery point objective in bytes, `1MiB` at most by default', NULL),
+(879, 'pg_libs', '"pg_stat_statements, auto_explain"', 'PGSQL', 'PG_BOOTSTRAP', 'string', 'C', 'preloaded libraries, `pg_stat_statements,auto_explain` by default', NULL),
+(880, 'pg_delay', '0', 'PGSQL', 'PG_BOOTSTRAP', 'interval', 'I', 'replication apply delay for standby cluster leader', NULL),
+(881, 'pg_checksum', 'true', 'PGSQL', 'PG_BOOTSTRAP', 'bool', 'C', 'enable data checksum for postgres cluster?', NULL),
+(882, 'pg_pwd_enc', '"scram-sha-256"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'passwords encryption algorithm: scram-sha-256 by default', NULL),
+(883, 'pg_encoding', '"UTF8"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'database cluster encoding, `UTF8` by default', NULL),
+(884, 'pg_locale', '"C"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'database cluster local, `C` by default', NULL),
+(885, 'pg_lc_collate', '"C"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'database cluster collate, `C` by default', NULL),
+(886, 'pg_lc_ctype', '"C"', 'PGSQL', 'PG_BOOTSTRAP', 'enum', 'C', 'database character type, `C` by default', NULL),
+(890, 'pgsodium_key', NULL, 'PGSQL', 'PG_BOOTSTRAP', 'string', 'C', 'pgsodium key, 64 hex digit, default to sha256(pg_cluster) if not specified', NULL),
+(891, 'pgsodium_getkey_script', NULL, 'PGSQL', 'PG_BOOTSTRAP', 'path', 'C', 'pgsodium getkey script path, `pgsodium_getkey` in template by default', NULL),
 
 (900, 'pg_provision', 'true', 'PGSQL', 'PG_PROVISION', 'bool', 'C', 'provision postgres cluster after bootstrap', NULL),
 (901, 'pg_init', '"pg-init"', 'PGSQL', 'PG_PROVISION', 'string', 'G/C', 'provision init script for cluster template, `pg-init` by default', NULL),
-(902, 'pg_default_roles', '[{"name": "dbrole_readonly", "login": false, "comment": "role for global read-only access"}, {"name": "dbrole_offline", "login": false, "comment": "role for restricted read-only access"}, {"name": "dbrole_readwrite", "login": false, "roles": ["dbrole_readonly"], "comment": "role for global read-write access"}, {"name": "dbrole_admin", "login": false, "roles": ["pg_monitor", "dbrole_readwrite"], "comment": "role for object creation"}, {"name": "postgres", "comment": "system superuser", "superuser": true}, {"name": "replicator", "roles": ["pg_monitor", "dbrole_readonly"], "comment": "system replicator", "replication": true}, {"name": "dbuser_dba", "roles": ["dbrole_admin"], "comment": "pgsql admin user", "pgbouncer": true, "pool_mode": "session", "superuser": true, "pool_connlimit": 16}, {"name": "dbuser_monitor", "roles": ["pg_monitor"], "comment": "pgsql monitor user", "pgbouncer": true, "pool_mode": "session", "parameters": {"log_min_duration_statement": 1000}, "pool_connlimit": 8}]', 'PGSQL', 'PG_PROVISION', 'role[]', 'G/C', 'default roles and users in postgres cluster', NULL),
+(902, 'pg_default_roles', '[{"name": "dbrole_readonly", "login": false, "comment": "role for global read-only access"}, {"name": "dbrole_offline", "login": false, "comment": "role for restricted read-only access"}, {"name": "dbrole_readwrite", "login": false, "roles": ["dbrole_readonly"], "comment": "role for global read-write access"}, {"name": "dbrole_admin", "login": false, "roles": ["pg_monitor", "dbrole_readwrite"], "comment": "role for object creation"}, {"name": "postgres", "comment": "system superuser", "superuser": true}, {"name": "replicator", "roles": ["pg_monitor", "dbrole_readonly"], "comment": "system replicator", "replication": true}, {"name": "dbuser_dba", "roles": ["dbrole_admin"], "comment": "pgsql admin user", "pgbouncer": true, "pool_mode": "session", "superuser": true, "pool_connlimit": 16}, {"name": "dbuser_monitor", "roles": ["pg_monitor", "dbrole_readonly"], "comment": "pgsql monitor user", "pgbouncer": true, "pool_mode": "session", "parameters": {"log_min_duration_statement": 1000}, "pool_connlimit": 8}]', 'PGSQL', 'PG_PROVISION', 'role[]', 'G/C', 'default roles and users in postgres cluster', NULL),
 (903, 'pg_default_privileges', '["GRANT USAGE      ON SCHEMAS   TO dbrole_readonly", "GRANT SELECT     ON TABLES    TO dbrole_readonly", "GRANT SELECT     ON SEQUENCES TO dbrole_readonly", "GRANT EXECUTE    ON FUNCTIONS TO dbrole_readonly", "GRANT USAGE      ON SCHEMAS   TO dbrole_offline", "GRANT SELECT     ON TABLES    TO dbrole_offline", "GRANT SELECT     ON SEQUENCES TO dbrole_offline", "GRANT EXECUTE    ON FUNCTIONS TO dbrole_offline", "GRANT INSERT     ON TABLES    TO dbrole_readwrite", "GRANT UPDATE     ON TABLES    TO dbrole_readwrite", "GRANT DELETE     ON TABLES    TO dbrole_readwrite", "GRANT USAGE      ON SEQUENCES TO dbrole_readwrite", "GRANT UPDATE     ON SEQUENCES TO dbrole_readwrite", "GRANT TRUNCATE   ON TABLES    TO dbrole_admin", "GRANT REFERENCES ON TABLES    TO dbrole_admin", "GRANT TRIGGER    ON TABLES    TO dbrole_admin", "GRANT CREATE     ON SCHEMAS   TO dbrole_admin"]', 'PGSQL', 'PG_PROVISION', 'string[]', 'G/C', 'default privileges when created by admin user', NULL),
 (904, 'pg_default_schemas', '["monitor"]', 'PGSQL', 'PG_PROVISION', 'string[]', 'G/C', 'default schemas to be created', NULL),
-(905, 'pg_default_extensions', '[{"name": "adminpack", "schema": "pg_catalog"}, {"name": "pg_stat_statements", "schema": "monitor"}, {"name": "pgstattuple", "schema": "monitor"}, {"name": "pg_buffercache", "schema": "monitor"}, {"name": "pageinspect", "schema": "monitor"}, {"name": "pg_prewarm", "schema": "monitor"}, {"name": "pg_visibility", "schema": "monitor"}, {"name": "pg_freespacemap", "schema": "monitor"}, {"name": "postgres_fdw", "schema": "public"}, {"name": "file_fdw", "schema": "public"}, {"name": "btree_gist", "schema": "public"}, {"name": "btree_gin", "schema": "public"}, {"name": "pg_trgm", "schema": "public"}, {"name": "intagg", "schema": "public"}, {"name": "intarray", "schema": "public"}, {"name": "pg_repack"}]', 'PGSQL', 'PG_PROVISION', 'extension[]', 'G/C', 'default extensions to be created', NULL),
+(905, 'pg_default_extensions', '[{"name": "pg_stat_statements", "schema": "monitor"}, {"name": "pgstattuple", "schema": "monitor"}, {"name": "pg_buffercache", "schema": "monitor"}, {"name": "pageinspect", "schema": "monitor"}, {"name": "pg_prewarm", "schema": "monitor"}, {"name": "pg_visibility", "schema": "monitor"}, {"name": "pg_freespacemap", "schema": "monitor"}, {"name": "postgres_fdw", "schema": "public"}, {"name": "file_fdw", "schema": "public"}, {"name": "btree_gist", "schema": "public"}, {"name": "btree_gin", "schema": "public"}, {"name": "pg_trgm", "schema": "public"}, {"name": "intagg", "schema": "public"}, {"name": "intarray", "schema": "public"}, {"name": "pg_repack"}]', 'PGSQL', 'PG_PROVISION', 'extension[]', 'G/C', 'default extensions to be created', NULL),
 (906, 'pg_reload', 'true', 'PGSQL', 'PG_PROVISION', 'bool', 'A', 'reload postgres after hba changes', NULL),
 (907, 'pg_default_hba_rules', '[{"db": "all", "addr": "local", "auth": "ident", "user": "${dbsu}", "title": "dbsu access via local os user ident"}, {"db": "replication", "addr": "local", "auth": "ident", "user": "${dbsu}", "title": "dbsu replication from local os ident"}, {"db": "replication", "addr": "localhost", "auth": "pwd", "user": "${repl}", "title": "replicator replication from localhost"}, {"db": "replication", "addr": "intra", "auth": "pwd", "user": "${repl}", "title": "replicator replication from intranet"}, {"db": "postgres", "addr": "intra", "auth": "pwd", "user": "${repl}", "title": "replicator postgres db from intranet"}, {"db": "all", "addr": "localhost", "auth": "pwd", "user": "${monitor}", "title": "monitor from localhost with password"}, {"db": "all", "addr": "infra", "auth": "pwd", "user": "${monitor}", "title": "monitor from infra host with password"}, {"db": "all", "addr": "infra", "auth": "ssl", "user": "${admin}", "title": "admin @ infra nodes with pwd & ssl"}, {"db": "all", "addr": "world", "auth": "ssl", "user": "${admin}", "title": "admin @ everywhere with ssl & pwd"}, {"db": "all", "addr": "localhost", "auth": "pwd", "user": "+dbrole_readonly", "title": "pgbouncer read/write via local socket"}, {"db": "all", "addr": "intra", "auth": "pwd", "user": "+dbrole_readonly", "title": "read/write biz user via password"}, {"db": "all", "addr": "intra", "auth": "pwd", "user": "+dbrole_offline", "title": "allow etl offline tasks from intranet"}]', 'PGSQL', 'PG_PROVISION', 'hba[]', 'G/C', 'postgres default host-based authentication rules', NULL),
 (908, 'pgb_default_hba_rules', '[{"db": "pgbouncer", "addr": "local", "auth": "peer", "user": "${dbsu}", "title": "dbsu local admin access with os ident"}, {"db": "all", "addr": "localhost", "auth": "pwd", "user": "all", "title": "allow all user local access with pwd"}, {"db": "pgbouncer", "addr": "intra", "auth": "pwd", "user": "${monitor}", "title": "monitor access via intranet with pwd"}, {"db": "all", "addr": "world", "auth": "deny", "user": "${monitor}", "title": "reject all other monitor access addr"}, {"db": "all", "addr": "intra", "auth": "pwd", "user": "${admin}", "title": "admin access via intranet with pwd"}, {"db": "all", "addr": "world", "auth": "deny", "user": "${admin}", "title": "reject all other admin access addr"}, {"db": "all", "addr": "intra", "auth": "pwd", "user": "all", "title": "allow all user intra access with pwd"}]', 'PGSQL', 'PG_PROVISION', 'hba[]', 'G/C', 'pgbouncer default host-based authentication rules', NULL),
+
 (910, 'pgbackrest_enabled', 'true', 'PGSQL', 'PG_BACKUP', 'bool', 'C', 'enable pgbackrest on pgsql host?', NULL),
-(911, 'pgbackrest_clean', 'true', 'PGSQL', 'PG_BACKUP', 'bool', 'C', 'remove pg backup data during init?', NULL),
 (912, 'pgbackrest_log_dir', '"/pg/log/pgbackrest"', 'PGSQL', 'PG_BACKUP', 'path', 'C', 'pgbackrest log dir, `/pg/log/pgbackrest` by default', NULL),
 (913, 'pgbackrest_method', '"local"', 'PGSQL', 'PG_BACKUP', 'enum', 'C', 'pgbackrest repo method: local,minio,etc...', NULL),
-(914, 'pgbackrest_repo', '{"local": {"path": "/pg/backup", "retention_full": 2, "retention_full_type": "count"}, "minio": {"path": "/pgbackrest", "type": "s3", "bundle": "y", "s3_key": "pgbackrest", "s3_bucket": "pgsql", "s3_region": "us-east-1", "cipher_pass": "pgBackRest", "cipher_type": "aes-256-cbc", "s3_endpoint": "sss.pigsty", "s3_uri_style": "path", "storage_port": 9000, "s3_key_secret": "S3User.Backup", "retention_full": 14, "storage_ca_file": "/etc/pki/ca.crt", "retention_full_type": "time"}}', 'PGSQL', 'PG_BACKUP', 'dict', 'G/C', 'pgbackrest repo: https://pgbackrest.org/configuration.html#section-repository', NULL),
+(914, 'pgbackrest_init_backup', 'true', 'PGSQL', 'PG_BACKUP', 'bool', 'C', 'take a full backup after pgbackrest is initialized?', NULL),
+(915, 'pgbackrest_repo', '{"local": {"path": "/pg/backup", "retention_full": 2, "retention_full_type": "count"}, "minio": {"path": "/pgbackrest", "type": "s3",  "block": "y", "bundle": "y", "bundle_limit": "20MiB", "bundle_size": "128MiB", "s3_key": "pgbackrest", "s3_bucket": "pgsql", "s3_region": "us-east-1", "cipher_pass": "pgBackRest", "cipher_type": "aes-256-cbc", "s3_endpoint": "sss.pigsty", "s3_uri_style": "path", "storage_port": 9000, "s3_key_secret": "S3User.Backup", "retention_full": 14, "storage_ca_file": "/etc/pki/ca.crt", "retention_full_type": "time"}}', 'PGSQL', 'PG_BACKUP', 'dict', 'G/C', 'pgbackrest repo: https://pgbackrest.org/configuration.html#section-repository', NULL),
 
-(921, 'pg_weight', '100', 'PGSQL', 'PG_SERVICE', 'int', 'I', 'relative load balance weight in service, 100 by default, 0-255', NULL),
-(922, 'pg_service_provider', '""', 'PGSQL', 'PG_SERVICE', 'string', 'G/C', 'dedicate haproxy node group name, or empty string for local nodes by default', NULL),
-(923, 'pg_default_service_dest', '"pgbouncer"', 'PGSQL', 'PG_SERVICE', 'enum', 'G/C', 'default service destination if svc.dest=''default''', NULL),
-(924, 'pg_default_services', '[{"dest": "default", "name": "primary", "port": 5433, "check": "/primary", "selector": "[]"}, {"dest": "default", "name": "replica", "port": 5434, "check": "/read-only", "backup": "[? pg_role == `primary` || pg_role == `offline` ]", "selector": "[]"}, {"dest": "postgres", "name": "default", "port": 5436, "check": "/primary", "selector": "[]"}, {"dest": "postgres", "name": "offline", "port": 5438, "check": "/replica", "backup": "[? pg_role == `replica` && !pg_offline_query]", "selector": "[? pg_role == `offline` || pg_offline_query ]"}]', 'PGSQL', 'PG_SERVICE', 'service[]', 'G/C', 'postgres default service definitions', NULL),
-(931, 'pg_vip_enabled', 'false', 'PGSQL', 'PG_SERVICE', 'bool', 'C', 'enable a l2 vip for pgsql primary? false by default', NULL),
-(932, 'pg_vip_address', '"127.0.0.1/24"', 'PGSQL', 'PG_SERVICE', 'cidr4', 'C', 'vip address in `<ipv4>/<mask>` format, require if vip is enabled', NULL),
-(933, 'pg_vip_interface', '"eth0"', 'PGSQL', 'PG_SERVICE', 'string', 'C/I', 'vip network interface to listen, eth0 by default', NULL),
-(934, 'pg_dns_suffix', '""', 'PGSQL', 'PG_SERVICE', 'string', 'C', 'pgsql dns suffix, '''' by default', NULL),
-(935, 'pg_dns_target', '"auto"', 'PGSQL', 'PG_SERVICE', 'enum', 'C', 'auto, primary, vip, none, or ad hoc ip', NULL),
+(920, 'pgbouncer_enabled', 'true', 'PGSQL', 'PG_ACCESS', 'bool', 'C', 'if disabled, pgbouncer will not be launched on pgsql host', NULL),
+(921, 'pgbouncer_port', '6432', 'PGSQL', 'PG_ACCESS', 'port', 'C', 'pgbouncer listen port, 6432 by default', NULL),
+(922, 'pgbouncer_log_dir', '"/pg/log/pgbouncer"', 'PGSQL', 'PG_ACCESS', 'path', 'C', 'pgbouncer log dir, `/pg/log/pgbouncer` by default', NULL),
+(923, 'pgbouncer_auth_query', 'false', 'PGSQL', 'PG_ACCESS', 'bool', 'C', 'query postgres to retrieve unlisted business users?', NULL),
+(924, 'pgbouncer_poolmode', '"transaction"', 'PGSQL', 'PG_ACCESS', 'enum', 'C', 'pooling mode: transaction,session,statement, transaction by default', NULL),
+(925, 'pgbouncer_sslmode', '"disable"', 'PGSQL', 'PG_ACCESS', 'enum', 'C', 'pgbouncer client ssl mode, disable by default', NULL),
+(926, 'pgbouncer_ignore_param', '["extra_float_digits", "application_name", "TimeZone", "DateStyle", "IntervalStyle", "search_path"]', 'PGSQL', 'PG_ACCESS', 'enum', 'C', 'pgbouncer ignore_startup_parameters, param list', NULL),
+(927, 'pg_weight', '100', 'PGSQL', 'PG_ACCESS', 'int', 'I', 'relative load balance weight in service, 100 by default, 0-255', NULL),
+(928, 'pg_service_provider', '""', 'PGSQL', 'PG_ACCESS', 'string', 'G/C', 'dedicate haproxy node group name, or empty string for local nodes by default', NULL),
+(929, 'pg_default_service_dest', '"pgbouncer"', 'PGSQL', 'PG_ACCESS', 'enum', 'G/C', 'default service destination if svc.dest=''default''', NULL),
+(930, 'pg_default_services', '[{"dest": "default", "name": "primary", "port": 5433, "check": "/primary", "selector": "[]"}, {"dest": "default", "name": "replica", "port": 5434, "check": "/read-only", "backup": "[? pg_role == `primary` || pg_role == `offline` ]", "selector": "[]"}, {"dest": "postgres", "name": "default", "port": 5436, "check": "/primary", "selector": "[]"}, {"dest": "postgres", "name": "offline", "port": 5438, "check": "/replica", "backup": "[? pg_role == `replica` && !pg_offline_query]", "selector": "[? pg_role == `offline` || pg_offline_query ]"}]', 'PGSQL', 'PG_ACCESS', 'service[]', 'G/C', 'postgres default service definitions', NULL),
+(931, 'pg_vip_enabled', 'false', 'PGSQL', 'PG_ACCESS', 'bool', 'C', 'enable a l2 vip for pgsql primary? false by default', NULL),
+(932, 'pg_vip_address', '"127.0.0.1/24"', 'PGSQL', 'PG_ACCESS', 'cidr4', 'C', 'vip address in `<ipv4>/<mask>` format, require if vip is enabled', NULL),
+(933, 'pg_vip_interface', '"eth0"', 'PGSQL', 'PG_ACCESS', 'string', 'C/I', 'vip network interface to listen, eth0 by default', NULL),
+(934, 'pg_dns_suffix', '""', 'PGSQL', 'PG_ACCESS', 'string', 'C', 'pgsql dns suffix, '''' by default', NULL),
+(935, 'pg_dns_target', '"auto"', 'PGSQL', 'PG_ACCESS', 'enum', 'C', 'auto, primary, vip, none, or ad hoc ip', NULL),
 
-(940, 'pg_exporter_enabled', 'true', 'PGSQL', 'PG_EXPORTER', 'bool', 'C', 'enable pg_exporter on pgsql hosts?', NULL),
-(941, 'pg_exporter_config', '"pg_exporter.yml"', 'PGSQL', 'PG_EXPORTER', 'string', 'C', 'pg_exporter configuration file name', NULL),
-(942, 'pg_exporter_cache_ttls', '"1,10,60,300"', 'PGSQL', 'PG_EXPORTER', 'string', 'C', 'pg_exporter collector ttl stage in seconds, ''1,10,60,300'' by default', NULL),
-(943, 'pg_exporter_port', '9630', 'PGSQL', 'PG_EXPORTER', 'port', 'C', 'pg_exporter listen port, 9630 by default', NULL),
-(944, 'pg_exporter_params', '"sslmode=disable"', 'PGSQL', 'PG_EXPORTER', 'string', 'C', 'extra url parameters for pg_exporter dsn', NULL),
-(945, 'pg_exporter_url', '""', 'PGSQL', 'PG_EXPORTER', 'pgurl', 'C', 'overwrite auto-generate pg dsn if specified', NULL),
-(946, 'pg_exporter_auto_discovery', 'true', 'PGSQL', 'PG_EXPORTER', 'bool', 'C', 'enable auto database discovery? enabled by default', NULL),
-(947, 'pg_exporter_exclude_database', '"template0,template1,postgres"', 'PGSQL', 'PG_EXPORTER', 'string', 'C', 'csv of database that WILL NOT be monitored during auto-discovery', NULL),
-(948, 'pg_exporter_include_database', '""', 'PGSQL', 'PG_EXPORTER', 'string', 'C', 'csv of database that WILL BE monitored during auto-discovery', NULL),
-(949, 'pg_exporter_connect_timeout', '200', 'PGSQL', 'PG_EXPORTER', 'int', 'C', 'pg_exporter connect timeout in ms, 200 by default', NULL),
-(950, 'pg_exporter_options', '""', 'PGSQL', 'PG_EXPORTER', 'arg', 'C', 'overwrite extra options for pg_exporter', NULL),
-(951, 'pgbouncer_exporter_enabled', 'true', 'PGSQL', 'PG_EXPORTER', 'bool', 'C', 'enable pgbouncer_exporter on pgsql hosts?', NULL),
-(952, 'pgbouncer_exporter_port', '9631', 'PGSQL', 'PG_EXPORTER', 'port', 'C', 'pgbouncer_exporter listen port, 9631 by default', NULL),
-(953, 'pgbouncer_exporter_url', '""', 'PGSQL', 'PG_EXPORTER', 'pgurl', 'C', 'overwrite auto-generate pgbouncer dsn if specified', NULL),
-(954, 'pgbouncer_exporter_options', '""', 'PGSQL', 'PG_EXPORTER', 'arg', 'C', 'overwrite extra options for pgbouncer_exporter', NULL)
-;
+(940, 'pg_exporter_enabled', 'true', 'PGSQL', 'PG_MONITOR', 'bool', 'C', 'enable pg_exporter on pgsql hosts?', NULL),
+(941, 'pg_exporter_config', '"pg_exporter.yml"', 'PGSQL', 'PG_MONITOR', 'string', 'C', 'pg_exporter configuration file name', NULL),
+(942, 'pg_exporter_cache_ttls', '"1,10,60,300"', 'PGSQL', 'PG_MONITOR', 'string', 'C', 'pg_exporter collector ttl stage in seconds, ''1,10,60,300'' by default', NULL),
+(943, 'pg_exporter_port', '9630', 'PGSQL', 'PG_MONITOR', 'port', 'C', 'pg_exporter listen port, 9630 by default', NULL),
+(944, 'pg_exporter_params', '"sslmode=disable"', 'PGSQL', 'PG_MONITOR', 'string', 'C', 'extra url parameters for pg_exporter dsn', NULL),
+(945, 'pg_exporter_url', '""', 'PGSQL', 'PG_MONITOR', 'pgurl', 'C', 'overwrite auto-generate pg dsn if specified', NULL),
+(946, 'pg_exporter_auto_discovery', 'true', 'PGSQL', 'PG_MONITOR', 'bool', 'C', 'enable auto database discovery? enabled by default', NULL),
+(947, 'pg_exporter_exclude_database', '"template0,template1,postgres"', 'PGSQL', 'PG_MONITOR', 'string', 'C', 'csv of database that WILL NOT be monitored during auto-discovery', NULL),
+(948, 'pg_exporter_include_database', '""', 'PGSQL', 'PG_MONITOR', 'string', 'C', 'csv of database that WILL BE monitored during auto-discovery', NULL),
+(949, 'pg_exporter_connect_timeout', '200', 'PGSQL', 'PG_MONITOR', 'int', 'C', 'pg_exporter connect timeout in ms, 200 by default', NULL),
+(950, 'pg_exporter_options', '""', 'PGSQL', 'PG_MONITOR', 'arg', 'C', 'overwrite extra options for pg_exporter', NULL),
+(951, 'pgbouncer_exporter_enabled', 'true', 'PGSQL', 'PG_MONITOR', 'bool', 'C', 'enable pgbouncer_exporter on pgsql hosts?', NULL),
+(952, 'pgbouncer_exporter_port', '9631', 'PGSQL', 'PG_MONITOR', 'port', 'C', 'pgbouncer_exporter listen port, 9631 by default', NULL),
+(953, 'pgbouncer_exporter_url', '""', 'PGSQL', 'PG_MONITOR', 'pgurl', 'C', 'overwrite auto-generate pgbouncer dsn if specified', NULL),
+(954, 'pgbouncer_exporter_options', '""', 'PGSQL', 'PG_MONITOR', 'arg', 'C', 'overwrite extra options for pgbouncer_exporter', NULL),
+(955, 'pgbackrest_exporter_enabled', 'true', 'PGSQL', 'PG_MONITOR', 'bool', 'C', 'enable pgbackrest_exporter on pgsql hosts?', NULL),
+(956, 'pgbackrest_exporter_port', '9854', 'PGSQL', 'PG_MONITOR', 'port', 'C', 'pgbackrest_exporter listen port, 9854 by default', NULL),
+(957, 'pgbackrest_exporter_options', '"--collect.interval=120 --log.level=info"', 'PGSQL', 'PG_MONITOR', 'arg', 'C', 'overwrite extra options for pgbackrest_exporter', NULL),
 
+(980, 'pg_safeguard', 'false', 'PGSQL', 'PG_REMOVE', 'bool', 'G/C/A', 'prevent purging running postgres instance? false by default', NULL),
+(981, 'pg_rm_data', 'true', 'PGSQL', 'PG_REMOVE', 'bool', 'G/C/A', 'remove postgres data during remove? true by default', NULL),
+(982, 'pg_rm_backup', 'true', 'PGSQL', 'PG_REMOVE', 'bool', 'G/C/A', 'remove pgbackrest backup during primary remove? true by default', NULL),
+(983, 'pg_rm_pkg', 'true',  'PGSQL', 'PG_REMOVE', 'bool', 'G/C/A', 'uninstall postgres packages during remove? true by default', NULL),
+
+-- VIBE PARAMETERS
+(1001, 'vibe_data', '"/fs"', 'VIBE', 'VIBE', 'path', 'C', 'vibe workspace directory, /fs by default', NULL),
+(1010, 'code_enabled', 'true', 'VIBE', 'CODE', 'bool', 'C', 'enable code-server installation', NULL),
+(1011, 'code_port', '8443', 'VIBE', 'CODE', 'port', 'C', 'code-server listen port, 8443 by default', NULL),
+(1012, 'code_data', '"/data/code"', 'VIBE', 'CODE', 'path', 'C', 'code-server user data directory', NULL),
+(1013, 'code_password', '"Vibe.Coding"', 'VIBE', 'CODE', 'password', 'C', 'code-server password', NULL),
+(1014, 'code_gallery', '"openvsx"', 'VIBE', 'CODE', 'enum', 'C', 'extension gallery: openvsx or microsoft', NULL),
+(1020, 'jupyter_enabled', 'true', 'VIBE', 'JUPYTER', 'bool', 'C', 'enable jupyter lab installation', NULL),
+(1021, 'jupyter_port', '8888', 'VIBE', 'JUPYTER', 'port', 'C', 'jupyter lab listen port, 8888 by default', NULL),
+(1022, 'jupyter_data', '"/data/jupyter"', 'VIBE', 'JUPYTER', 'path', 'C', 'jupyter lab data directory', NULL),
+(1023, 'jupyter_password', '"Vibe.Coding"', 'VIBE', 'JUPYTER', 'password', 'C', 'jupyter lab access token', NULL),
+(1024, 'jupyter_venv', '"/data/venv"', 'VIBE', 'JUPYTER', 'path', 'C', 'python venv path with jupyter', NULL),
+(1030, 'claude_enabled', 'true', 'VIBE', 'CLAUDE', 'bool', 'C', 'enable claude code configuration', NULL),
+(1031, 'claude_env', '{}', 'VIBE', 'CLAUDE', 'dict', 'C', 'extra env vars to merge with defaults', NULL),
+(1040, 'nodejs_enabled', 'true', 'VIBE', 'NODEJS', 'bool', 'C', 'enable nodejs installation', NULL),
+(1041, 'nodejs_registry', '""', 'VIBE', 'NODEJS', 'url', 'C', 'npm registry, auto china mirror if empty', NULL),
+(1042, 'npm_packages', '[]', 'VIBE', 'NODEJS', 'string[]', 'C', 'list of global npm packages to install', NULL);

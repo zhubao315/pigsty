@@ -4,11 +4,11 @@
 # File      :   validate
 # Desc      :   validate pigsty config file
 # Ctime     :   2023-04-21
-# Mtime     :   2023-04-21
+# Mtime     :   2026-02-04
 # Path      :   bin/validate
 # Deps      :   yaml
-# Author    :   Ruohang Feng (rh@vonng.com)
-# License   :   AGPLv3
+# License   :   Apache-2.0 @ https://pigsty.io/docs/about/license/
+# Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 # ==============================================================#
 __author__ = 'Vonng (rh@vonng.com)'
 
@@ -380,7 +380,9 @@ DB_FIELDS = {
     'owner': 'str', 'template': 'str', 'encoding': 'str', 'locale': 'str', 'lc_collate': 'str', 'lc_ctype': 'str',
     'tablespace': 'str', 'allowconn': 'bool', 'revokeconn': 'bool', 'register_datasource': 'bool', 'connlimit': 'int',
     'pool_auth_user': 'str', 'pool_mode': 'enum:transaction,session,statement',
-    'pool_size': 'int', 'pool_size_reserve': 'int', 'pool_size_min': 'int', 'pool_max_db_conn': 'int'
+    'pool_size': 'int', 'pool_size_min': 'int',
+    'pool_reserve': 'int', 'pool_connlimit': 'int',
+    'parameters': 'dict'
 }
 
 
@@ -399,8 +401,10 @@ def validate_pgsql_db(gvars):
                 for k, v in db.items():
                     if k not in DB_FIELDS:
                         print("[WARN] `pgsql.%s.vars.pg_databases[%s]` has an unknown key '%s'" % (cls, i, k))
-                    elif not validate_type(v, DB_FIELDS[k]):
-                        print("[ERRO] `pgsql.%s.vars.pg_databases[%s].%s` should be a %s" % (cls, i, k, DB_FIELDS[k]))
+                    else:
+                        if not validate_type(v, DB_FIELDS[k]):
+                            print("[ERRO] `pgsql.%s.vars.pg_databases[%s].%s` should be a %s" % (cls, i, k, DB_FIELDS[k]))
+                            success = False
 
         else:
             print("[ERRO] `pgsql.%s.vars.pg_databases` should be a list" % cls)
@@ -477,7 +481,7 @@ def validate_hba(hba, cls, var_name, i):
     if 'title' not in hba:
         print("[WARN] `pgsql.%s.vars.%s[%s]` missing 'title' field" % vars)
     for k, v in hba.items():
-        if k not in ('title', 'rules', 'addr', 'auth', 'user', 'db'):
+        if k not in ('title', 'rules', 'addr', 'auth', 'user', 'db', 'order'):
             print("[WARN] `pgsql.%s.vars.%s[%s]` has an unknown key '%s'" % (cls, var_name, i, k))
 
     if 'rules' in hba:
@@ -490,12 +494,14 @@ def validate_hba(hba, cls, var_name, i):
             success = False
         elif hba['addr'] not in HBA_ADDR_ALIAS and not is_valid_ipv4_cidr(hba['addr']):
             print("[ERRO] `pgsql.%s.vars.%s[%s].addr` has invalid value: %s" % (cls, var_name, i, hba['addr']))
+            success = False
 
         if 'auth' not in hba:
             print("[ERRO] `pgsql.%s.vars.%s[%s]` missing 'auth' field" % vars)
             success = False
         elif hba['auth'] not in HBA_AUTH_ALIAS:
             print("[ERRO] `pgsql.%s.vars.%s[%s].auth` has invalid value: %s" % (cls, var_name, i, hba['auth']))
+            success = False
 
         if 'user' not in hba:
             print("[ERRO] `pgsql.%s.vars.%s[%s]` missing 'user' field" % vars)
@@ -514,7 +520,7 @@ def validate_pgsql_hba(gvars):
         if var_name in gvars:
             if isinstance(gvars[var_name], list):
                 for i, hba in enumerate(gvars[var_name]):
-                    validate_hba(hba, cls, var_name, i)
+                    success = validate_hba(hba, cls, var_name, i) and success
             else:
                 print("[ERRO] `all.children.%s.vars.%s` should be a list" % (cls, var_name))
                 success = False

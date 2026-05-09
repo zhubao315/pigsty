@@ -3,7 +3,7 @@
 # Install node repo (public or local)                [node_repo]
 #--------------------------------------------------------------#
 - name: setup node repo
-  tags: node_repo
+  tags: [node_repo, node_install]
   block:
 
     # remove existing repos to /etc/yum.repos.d/backup
@@ -27,24 +27,34 @@
       copy:
         dest: "{{ upstream_dir }}/{{ upstream_file }}"
         content: |
-          #=========# [{{ module_name }}] on {{ os_vendor }}{{ os_version }} : {{ os_codename }} {{ os_package }} repo
+          #=========# [{{ module_name }}] on {{ os_vendor }}{{ os_version }}  {{ os_arch }}: {{ os_codename }} {{ os_package }} repo
+          {% if repo_upstream is not defined %}
+          {% set repo_upstream = repo_upstream_default|default([]) %}
+          # this upstream repo is generated from pigsty role default configuration  
+          {% else %}
+          # this upstream repo is generated from pigsty user defined configuration
+          {% endif %}
           
           {% for repo in repo_upstream %}
-          {% if os_version|int in repo.releases and repo.module == module_name %}
+          {% if os_version|int in repo.releases and repo.module == module_name and os_arch in repo.arch %}
           {% if os_package == 'rpm' %}
-          {% if (os_version|int == 8 or os_version|int == 9) and (repo.name|lower in ['pgdg-common', 'pgdg12', 'pgdg13', 'pgdg14', 'pgdg15', 'pgdg16']) %}{% set target_version = os_version_full|string %}{% else %}{% set target_version = os_version|string %}{% endif %}
+          {% set target_version = '$releasever' %}
+          {% if (os_version|int >= 10) and (repo.name | lower | regex_search('^epel')) %}{% set target_version = os_version_full|string %}{% endif %}
+          {% if (repo.name | lower | regex_search('^pgdg')) and ((os_version|int >= 10) or (os_version_full in ['9.6','9.7'])) %}{% set target_version = os_version_full|string %}{% endif %}
+          {% if repo.minor is defined and repo.minor|bool %}{% set target_version = os_version_full|string %}{% endif %}
           [{{ repo.name }}]
           name = {{ repo.description }} $releasever - $basearch
           {% if region in repo.baseurl and repo.baseurl[region] != '' %}
-          baseurl = {{ repo.baseurl[region] | replace('${admin_ip}', admin_ip) | replace('$releasever', target_version|string)  }}
+          baseurl = {{ repo.baseurl[region] | replace('${admin_ip}', admin_ip) | replace('$releasever', target_version|string) }}
           {% else %}
-          baseurl = {{ repo.baseurl.default | replace('${admin_ip}', admin_ip)  | replace('$releasever', target_version|string)  }}
+          baseurl = {{ repo.baseurl.default | replace('${admin_ip}', admin_ip) | replace('$releasever', target_version|string) }}
           {% endif %}
-          gpgcheck = 0
-          enabled = 1
-          {% if os_version|int >= 8 %}
-          module_hotfixes=1
-          {% endif %}
+          {% set repo_opts = {'gpgcheck': 0, 'enabled': 1} %}
+          {% if os_version|int >= 8 %}{% set repo_opts = repo_opts | combine({'module_hotfixes': 1}) %}{% endif %}
+          {% if repo.meta is defined %}{% set repo_opts = repo_opts | combine(repo.meta) %}{% endif %}
+          {% for key, value in repo_opts.items() %}
+          {{ key }} = {{ value }}
+          {% endfor %}
           {% elif os_package == 'deb' %}
           {% if region in repo.baseurl and repo.baseurl[region] != '' %}
           # [module_name] [{{ os_codename }}:{{ os_version }}] {{ repo.name }}: {{ repo.description }}
@@ -79,18 +89,20 @@
   tags: node_pkg
   block:
 
-    - name: supress deb auto start with policy-rc.d
+    - name: suppress deb auto start with policy-rc.d
       copy: src=policy-rc.d dest=/usr/sbin/policy-rc.d mode=0755
       when: os_package == 'deb'
 
     - name: install default node packages
+      tags: node_pkg_default
       environment: "{{ proxy_env | default({}) }}"
-      package: name={{ item }}
-      with_items: "{{ node_default_packages }}"
+      package: name={{ item }} state=present
+      with_items: "{{ node_default_packages | default(node_packages_default) | default([]) }}"
 
-    - name: install extra node packages
+    - name: install node packages (latest)
+      tags: [node_pkg_extra, node_install]
       environment: "{{ proxy_env | default({}) }}"
-      package: name={{ item }}
+      package: name={{ item }} state=latest
       with_items: "{{ node_packages }}"
 
     - name: install keepalived if enabled
@@ -101,4 +113,37 @@
       with_items:
         - keepalived
         - "{% if os_package|default('rpm') == 'deb' %}keepalived-exporter{% else %}keepalived_exporter{% endif %}"
+
+#--------------------------------------------------------------#
+# UV Python Package Manager                             [node_uv]
+#--------------------------------------------------------------#
+- name: setup uv python package manager
+  tags: node_uv
+  when: node_uv_env is defined and node_uv_env != ''
+  block:
+
+    - name: create uv directories
+      file: path={{ item }} state=directory mode=0755
+      with_items: [/etc/uv]
+
+    - name: render uv config for china region
+      when: region is defined and region == 'china'
+      copy:
+        dest: /etc/uv/uv.toml
+        mode: '0644'
+        content: |
+          [[index]]
+          url = "https://mirrors.aliyun.com/pypi/simple/"
+          default = true
+
+    - name: setup uv venv and install packages
+      ignore_errors: true
+      environment: "{{ proxy_env | default({}) }}"
+      shell: |
+        [ -f {{ node_uv_env }}/bin/python ] || uv venv {{ node_uv_env }};
+        {% if node_pip_packages is defined and node_pip_packages != '' %}
+        uv pip install --python {{ node_uv_env }}/bin/python {{ node_pip_packages }};
+        {% endif %}
+      args: { executable: /bin/bash}
+
 ...

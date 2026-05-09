@@ -29,13 +29,8 @@ make load       # load metabase image from /tmp
 Expose metabase UI with pigsty's Nginx via `infra_portal`:
 
 ```yaml
-infra_portal:                     # domain names and upstream servers
-  home         : { domain: h.pigsty }
-  grafana      : { domain: g.pigsty ,endpoint: "${admin_ip}:3000" , websocket: true }
-  prometheus   : { domain: p.pigsty ,endpoint: "${admin_ip}:9090" }
-  alertmanager : { domain: a.pigsty ,endpoint: "${admin_ip}:9093" }
-  blackbox     : { endpoint: "${admin_ip}:9115" }
-  loki         : { endpoint: "${admin_ip}:3100" }
+infra_portal:                     # infra services exposed via portal
+  home : { domain: i.pigsty }     # default domain name
   # ADD METABASE ENTRY HERE, then apply with (./infra.yml -t nginx)
   metabase     : { domain: mtbs.pigsty ,endpoint: "10.10.10.10:9004", websocket: true }
 ```
@@ -48,7 +43,7 @@ Visit [http://mtbs.pigsty](http://mtbs.pigsty) or http://10.10.10.10:9004 with:
 ## Docker Compose 
 
 ```yaml
-version: "3"
+
 services:
   metabase:
     container_name: metabase
